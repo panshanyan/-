@@ -27,7 +27,7 @@ jobs:
           run() { RCSIM_TEST="$(cygpath -w "$PWD/$1")" timeout 240 "$2" || true; for i in $(seq 60); do [ -f $1/result.json ] && break; sleep 2; done; cat $1/result.json; node -e "const r=require('./$1/result.json');if(r.err||r.errs.length||!/F-22/.test(r.plane)||!(r.kmh>40)||!(r.ail>.3)||!r.menu||!r.pc)process.exit(1)"; }
           run t1 ./dist/RCFlightSim-Portable.exe; sleep 8
           run t3 ./dist/RCFlightSim-Portable.exe; sleep 8; ls "$APPDATA/RCFlightSim"
-          ./dist/RCFlightSim-Setup.exe /S; sleep 15; E=$(find "$LOCALAPPDATA/Programs" -iname "RC*.exe" | grep -vi uninst | head -1); echo "installed: $E"
+          ./dist/RCFlightSim-Setup.exe //S; sleep 15; taskkill //F //IM "RC 飛行模擬.exe" || true; sleep 3; E=$(find "$LOCALAPPDATA/Programs" -iname "RC*.exe" | grep -vi uninst | head -1); echo "installed: $E"
           run t2 "$E"; node -e "for(const d of['t3','t2'])if(require('./'+d+'/result.json').saved!=='f22')throw 'settings not kept '+d"
       - uses: actions/upload-artifact@v4
         if: always()
