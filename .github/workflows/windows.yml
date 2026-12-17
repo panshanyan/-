@@ -1,0 +1,37 @@
+name: Windows EXE
+on:
+  push:
+    branches: [win-dev]
+  workflow_call:
+    inputs:
+      tag: { type: string, default: '' }
+permissions:
+  contents: write
+jobs:
+  exe:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: '22' }
+      - name: Bundle game
+        run: npm ci && node web/build.mjs && mkdir -p desktop/game && cp app/src/main/assets/index.html desktop/game/
+      - name: Build EXE
+        run: cd desktop && npm install --no-audit --no-fund && npm version 1.0.${{ github.run_number }} --no-git-tag-version --allow-same-version && npm run dist && ls -la dist/*.exe
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+      - name: Run it
+        run: |
+          cd desktop; mkdir -p t1 t2
+          run() { RCSIM_TEST="$(cygpath -w "$PWD/$1")" timeout 240 "$2" || true; for i in $(seq 60); do [ -f $1/result.json ] && break; sleep 2; done; cat $1/result.json; node -e "const r=require('./$1/result.json');if(r.err||r.errs.length||!/F-22/.test(r.plane)||!(r.kmh>40)||!(r.ail>.3)||!r.menu||!r.pc)process.exit(1)"; }
+          run t1 ./dist/RCFlightSim-Portable.exe
+          ./dist/RCFlightSim-Setup.exe /S; sleep 15; E=$(find "$LOCALAPPDATA/Programs" -iname "RC*.exe" | grep -vi uninst | head -1); echo "installed: $E"
+          run t2 "$E"; node -e "if(require('./t2/result.json').saved!=='f22')throw 'settings not kept'"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: win-test, path: 'desktop/t*/' }
+      - name: Add to release
+        if: inputs.tag != ''
+        env: { GH_TOKEN: '${{ github.token }}', TAG: '${{ inputs.tag }}' }
+        run: V=${TAG#rcsim-}; cd desktop/dist; mv RCFlightSim-Setup.exe RCFlightSim-$V-Setup.exe; mv RCFlightSim-Portable.exe RCFlightSim-$V-Portable.exe; gh release upload "$TAG" RCFlightSim-$V-*.exe --clobber -R ${{ github.repository }}

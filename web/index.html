@@ -141,6 +141,10 @@ body.inHangar :is(#hud,.stick,.bpad,#pip,#mark,#warn,#toast,#tut,#mini){display:
 .hgStrip button.sel{border-color:#ff8a1f;background:rgba(255,122,26,.28)}
 .hgStrip canvas{display:block;width:100%;height:62px}
 @media(orientation:portrait){.hgInfo{width:auto;right:var(--r)}.hgInfo dl{grid-template-columns:auto 1fr auto 1fr}.hgSide{top:auto;bottom:176px;left:var(--l);width:auto}#hgBars{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}.hgArr{top:46%}.hgArr.l{left:4px}.hgArr.r{right:4px}}
+.hgStrip,.hgCats{scrollbar-width:none}.hgStrip::-webkit-scrollbar,.hgCats::-webkit-scrollbar{display:none}
+.pc .screen,.pc #menu,.pc #dlg .box{scrollbar-color:rgba(255,255,255,.3) transparent;scrollbar-width:thin}
+#kbHelp{display:none}.pc #kbHelp{display:block}.kb{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:14px}.kb kbd{display:inline-block;min-width:26px;text-align:center;padding:2px 7px;margin-right:4px;border-radius:6px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.25);font:600 13px system-ui}
+.pc button{cursor:pointer}.pc .base{opacity:.65}
 .foot{text-align:center;font-size:12px;opacity:.5;margin-top:10px}
 </style>
 </head>
@@ -255,8 +259,10 @@ body.inHangar :is(#hud,.stick,.bpad,#pip,#mark,#warn,#toast,#tut,#mini){display:
     <label class="sl"><span>畫質</span><input type="range" id="sQual" min="0" max="1" step="1"><output></output></label>
     <label class="sl"><span>引擎聲音</span><input type="range" id="sVol" min="0" max="100" step="10"><output></output></label>
 
+    <div id="kbHelp"><h3>鍵盤操作</h3><div class="kb"><span><kbd>W</kbd><kbd>S</kbd>油門</span><span><kbd>A</kbd><kbd>D</kbd>方向舵</span><span><kbd>←</kbd><kbd>→</kbd>副翼</span><span><kbd>↑</kbd><kbd>↓</kbd>升降舵（↓ 抬頭）</span><span><kbd>F</kbd>空中開始</span><span><kbd>R</kbd>重置</span><span><kbd>C</kbd>換視角</span><span><kbd>V</kbd>換小窗</span><span><kbd>M</kbd>自穩／手動</span><span><kbd>Esc</kbd>選單</span><span><kbd>F11</kbd>全螢幕</span></div></div>
+
     <h3>USB 遙控器／手把</h3>
-    <div class="mini">把遙控器用 USB OTG 接上手機並選「搖桿 (Joystick)」模式。按「偵測」後撥動對應的搖桿即可自動對應。「自穩開關」可指定遙控器上的一個開關切換飛行模式（正值＝自穩）。</div>
+    <div class="mini" id="padHelp">把遙控器用 USB OTG 接上手機並選「搖桿 (Joystick)」模式。按「偵測」後撥動對應的搖桿即可自動對應。「自穩開關」可指定遙控器上的一個開關切換飛行模式（正值＝自穩）。</div>
     <table class="map" id="mapTbl"></table>
     <div class="row"><button class="btn" id="bPad">遙控器：關</button><span class="mini" id="padInfo">尚未偵測到遙控器</span></div>
 

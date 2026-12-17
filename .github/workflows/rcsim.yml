@@ -36,3 +36,9 @@ jobs:
           files: RCFlightSim-v${{ github.run_number }}.apk
           make_latest: false
           target_commitish: ${{ github.sha }}
+  # Windows 電腦版：打包 exe、實際執行一次測試，再放進同一個 Release
+  windows:
+    needs: build
+    uses: ./.github/workflows/windows.yml
+    with:
+      tag: rcsim-v${{ github.run_number }}

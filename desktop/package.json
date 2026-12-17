@@ -1,0 +1,55 @@
+{
+  "name": "rc-flight-sim",
+  "productName": "RC 飛行模擬",
+  "version": "1.0.0",
+  "description": "RC 固定翼飛行模擬器",
+  "author": "ynfly_fpv",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --publish never"
+  },
+  "devDependencies": {
+    "electron": "^39.8.10",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "tw.ynfly.rcsim",
+    "files": [
+      "main.js",
+      "preload.js",
+      "game/**"
+    ],
+    "electronLanguages": [
+      "zh-TW",
+      "en-US"
+    ],
+    "win": {
+      "icon": "icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "RCFlightSim-Setup.exe",
+      "shortcutName": "RC 飛行模擬"
+    },
+    "portable": {
+      "artifactName": "RCFlightSim-Portable.exe"
+    }
+  }
+}

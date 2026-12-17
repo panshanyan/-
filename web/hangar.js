@@ -109,6 +109,7 @@ export function createHangar({ renderer, env, planes, build, paints, cfg, save }
   const step = d => { const L = list(), i = L.indexOf(cur); pick(L[(i + d + L.length) % L.length], d); };
   $('hgPrev').onclick = () => step(-1); $('hgNext').onclick = () => step(1);
   window.addEventListener('keydown', e => { if (api.open && e.code === 'ArrowLeft') step(-1); if (api.open && e.code === 'ArrowRight') step(1); });
+  $('hgStrip').addEventListener('wheel', e => { e.currentTarget.scrollLeft += e.deltaY + e.deltaX; e.preventDefault(); }, { passive: false }); // 滑鼠滾輪橫捲
   // 拖曳旋轉
   const root = $('hangar'); let drag = null;
   root.addEventListener('pointerdown', e => { if (e.target.closest('button,.hgStrip')) return; drag = [e.clientX, e.clientY, e.pointerId]; root.setPointerCapture(e.pointerId); vel = 0; });

@@ -225,7 +225,14 @@ for (const k of ['L', 'R']) {
 }
 
 const keys = {};
-window.addEventListener('keydown', e => { keys[e.code] = true; audioStart(); });
+window.addEventListener('keydown', e => {
+  keys[e.code] = true; audioStart();
+  if (e.repeat || !game.mode || hangar.open || $('dlg').classList.contains('show')) return;
+  const b = { KeyR: 'bReset', KeyC: 'bCam', KeyV: 'bPip', KeyM: 'bMode', KeyF: 'bAir' }[e.code]; // 電腦快速鍵
+  if (b && !paused && $(b).style.display !== 'none') $(b).click();
+});
+window.addEventListener('keydown', e => { if (e.code === 'Escape') window.__back(); });
+window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 window.addEventListener('keyup', e => { keys[e.code] = false; });
 
 // ---------- 按鈕式操作 ----------
@@ -276,6 +283,9 @@ function updateButtons() {
 
 // 遙控器軸：Android 原生回傳 [X,Y,Z,RX,RY,RZ,THROTTLE,RUDDER,GAS,BRAKE,HAT_X,HAT_Y]
 const AXN = ['X', 'Y', 'Z', 'RX', 'RY', 'RZ', 'THR', 'RUD', 'GAS', 'BRK', 'HX', 'HY'];
+const desktop = !!window.__desktop || matchMedia('(hover:hover) and (pointer:fine)').matches; // 電腦版
+if (desktop) { document.body.classList.add('pc'); $('padHelp').textContent = $('padHelp').textContent.replace('用 USB OTG 接上手機', '用 USB 線接上電腦'); }
+window.addEventListener('gamepadconnected', e => { if (!cfg.pad && game.mode) toast('🎮 偵測到遙控器', '到「☰ 設定」最下面按「遙控器：開」並做偵測', 4); });
 let padAxes = null, padSeen = 0, padName = '';
 window.__rcAxes = (a, name) => { padAxes = a; padSeen = performance.now(); if (name) padName = name; };
 function pollWebPad() {
@@ -291,6 +301,7 @@ function pollWebPad() {
 
 function expo(v) { const e = cfg.expo / 100; return (1 - e) * v + e * v * v * v; }
 
+let kbT = 0; const kbS = { ail: 0, ele: 0, rud: 0 }, kbView = { L: [0, 0], R: [0, 0] };
 function readInput() {
   if (cfg.ctrl === 'buttons') updateButtons();
   const L = sticks.L, R = sticks.R;
@@ -300,13 +311,17 @@ function readInput() {
   const ts = sticks[throttleStick()];
 
   // 鍵盤
-  if (keys.KeyW) input.thrHold = Math.min(1, input.thrHold + 0.02);
-  if (keys.KeyS) input.thrHold = Math.max(0, input.thrHold - 0.02);
+  const kt = performance.now(), kd = Math.min(0.05, (kt - kbT) / 1000); kbT = kt;
+  if (keys.KeyW || keys.KeyS) input.thrHold = clamp((ts.y + 1) / 2 + ((keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0)) * kd * 0.8, 0, 1);
   const kb = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0);
   const kp = (keys.ArrowDown ? 1 : 0) - (keys.ArrowUp ? 1 : 0);
   const kr = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
   if (keys.KeyW || keys.KeyS) { ts.y = input.thrHold * 2 - 1; thr = input.thrHold; }
-  if (kb) ail = kb; if (kp) ele = kp; if (kr) rud = kr;
+  // 鍵盤打舵漸進：約 0.25 秒到底、放開回中，輕點就是小舵量
+  const kz = (k, v) => { const r = (v ? 4 : 8) * kd; kbS[k] += clamp(v - kbS[k], -r, r); return kbS[k]; };
+  const ka = kz('ail', kb), ke = kz('ele', kp), kr2 = kz('rud', kr);
+  if (kb || ka) ail = ka; if (kp || ke) ele = ke; if (kr || kr2) rud = kr2;
+  kbView.L = cfg.mode === 2 ? [kr2, 0] : [kr2, -ke]; kbView.R = cfg.mode === 2 ? [ka, -ke] : [ka, 0];
 
   // 遙控器
   pollWebPad();
@@ -361,8 +376,8 @@ function readInput() {
 function drawSticks() {
   for (const k of ['L', 'R']) {
     const s = sticks[k], knob = s.el.querySelector('.knob');
-    const y = s.y;
-    knob.style.left = (50 + s.x * 42) + '%';
+    const y = kbView[k][1] || s.y;
+    knob.style.left = (50 + (kbView[k][0] || s.x) * 42) + '%';
     knob.style.top = (50 - y * 42) + '%';
   }
 }
@@ -1107,7 +1122,7 @@ function buildMap() {
   $('bPad').classList.toggle('on', cfg.pad);
 }
 function detectAxis(f, sel, btn) {
-  if (!padAxes) { toast('找不到遙控器', '請用 USB OTG 接上並切到搖桿模式'); return; }
+  if (!padAxes) { toast('找不到遙控器', desktop ? '請用 USB 線接上電腦並切到搖桿模式' : '請用 USB OTG 接上並切到搖桿模式'); return; }
   const base = padAxes.slice(), dev = new Array(12).fill(0);
   btn.textContent = '撥動…';
   const iv = setInterval(() => { padAxes.forEach((v, i) => { dev[i] = Math.max(dev[i], Math.abs(v - base[i])); }); }, 30);

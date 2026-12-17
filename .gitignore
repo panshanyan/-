@@ -3,3 +3,7 @@ build/
 local.properties
 *.iml
 node_modules
+desktop/node_modules
+desktop/dist
+desktop/game
+desktop/t*/

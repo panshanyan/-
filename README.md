@@ -5,6 +5,8 @@
 ## 下載
 到 [Releases](../../releases) 找 `RC 飛行模擬 vN`，下載 `RCFlightSim-vN.apk` 安裝。
 
+**Windows 電腦版**：同一個 Release 裡的 `RCFlightSim-vN-Setup.exe`（安裝版）或 `-Portable.exe`（免安裝）。程式在 `desktop/`，由 GitHub Actions 打包並實際執行測試。
+
 ## 功能
 - 主畫面三種模式：自由模式、新手教學（油門／方向舵／升降舵／副翼／降落）、考照模式
 - 考照模式依民航局「無人飛機專業操作證術科測驗基準」基本級程序模擬：飛行前檢查、地面滑行及轉彎、起飛航線、高度保持五邊飛行、水平 8 字、降落航線及落地、緊急程序處置（怠速迫降）、飛行後檢查
