@@ -3,3 +3,10 @@ build/
 local.properties
 *.iml
 node_modules
+ios/Web/
+ios/*.xcodeproj
+ios/dd/
+ios/Payload/
+ios/*.ipa
+ios/shots/
+ios/App/Info.plist

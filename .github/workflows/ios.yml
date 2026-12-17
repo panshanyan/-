@@ -1,0 +1,41 @@
+name: iOS
+on:
+  push:
+    branches: [ios-dev]
+  workflow_call:
+    inputs:
+      tag: { type: string, default: '' }
+permissions:
+  contents: write
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: '22' }
+      - name: Bundle game
+        run: npm ci && node web/build.mjs && mkdir -p ios/Web && cp app/src/main/assets/index.html ios/Web/
+      - name: Generate Xcode project
+        run: (which xcodegen || brew install xcodegen) && cd ios && xcodegen
+      - name: Simulator build and test
+        run: |
+          cd ios
+          xcodebuild -project RCFlightSim.xcodeproj -scheme RCFlightSim -configuration Debug -sdk iphonesimulator -derivedDataPath dd ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build | tail -5
+          ./test.sh dd/Build/Products/Debug-iphonesimulator/RCFlightSim.app
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: ios-shots, path: ios/shots, if-no-files-found: ignore }
+      - name: Build IPA (unsigned)
+        run: |
+          cd ios
+          xcodebuild -project RCFlightSim.xcodeproj -scheme RCFlightSim -configuration Release -sdk iphoneos -derivedDataPath dd CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tail -5
+          rm -rf Payload && mkdir Payload && cp -R dd/Build/Products/Release-iphoneos/RCFlightSim.app Payload/
+          zip -qry RCFlightSim.ipa Payload && ls -la RCFlightSim.ipa && lipo -archs Payload/RCFlightSim.app/RCFlightSim && ls Payload/RCFlightSim.app Payload/RCFlightSim.app/Web
+      - uses: actions/upload-artifact@v4
+        with: { name: ios-ipa, path: ios/RCFlightSim.ipa }
+      - name: Add to release
+        if: inputs.tag != ''
+        env: { GH_TOKEN: '${{ github.token }}', TAG: '${{ inputs.tag }}' }
+        run: V=${TAG#rcsim-} && cp ios/RCFlightSim.ipa RCFlightSim-iOS-$V.ipa && gh release upload "$TAG" RCFlightSim-iOS-$V.ipa --clobber
