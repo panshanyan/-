@@ -127,7 +127,7 @@ export const ITEMS = [
         enter: (c, st) => { Object.assign(st, { acc: 0, maxD: 0, cx: 0, cz: 0, n: 0 }); },
         check: (c, S, st) => {
           const p = c.fm.pos; st.maxD = Math.max(st.maxD, d8(p)); st.cx += p.x; st.cz += p.z; st.n++;
-          if (Math.abs(st.acc) >= 320 && d8(p) < 40) { S.dir = Math.sign(st.acc); S.r1 = st.maxD / 2; S.c1 = [st.cx / st.n, st.cz / st.n]; return true; }
+          if (Math.abs(st.acc) >= 290 && d8(p) < 40) { S.dir = Math.sign(st.acc); S.r1 = st.maxD / 2; S.c1 = [st.cx / st.n, st.cz / st.n]; return true; }
         },
         hint: (c, S, st) => `已轉 ${Math.abs(st.acc).toFixed(0)}° / 360° · ${altHint(c, S)}`,
       },
@@ -136,7 +136,7 @@ export const ITEMS = [
         enter: (c, st) => { Object.assign(st, { acc: 0, maxD: 0, cx: 0, cz: 0, n: 0 }); },
         check: (c, S, st) => {
           const p = c.fm.pos; st.maxD = Math.max(st.maxD, d8(p)); st.cx += p.x; st.cz += p.z; st.n++;
-          if (st.acc * S.dir <= -320 && d8(p) < 40) { S.r2 = st.maxD / 2; S.c2 = [st.cx / st.n, st.cz / st.n]; return true; }
+          if (st.acc * S.dir <= -290 && d8(p) < 40) { S.r2 = st.maxD / 2; S.c2 = [st.cx / st.n, st.cz / st.n]; return true; }
         },
         hint: (c, S, st) => `反方向已轉 ${Math.max(0, -st.acc * S.dir).toFixed(0)}° / 360° · ${altHint(c, S)}`,
       },
@@ -187,7 +187,7 @@ export const ITEMS = [
     id: 'emergency', code: 'F', name: '緊急程序處置', setup: { z: zc + zT + 4, heading: 0 },
     brief: '第二次起飛後維持五邊航線。監評在空中任一位置下達指示時，口誦「開始迫降」並立即把油門收到怠速（15% 以下），自行判斷高度、距離與進場航線，安全返場降落於跑道上。',
     phases: [
-      { text: '第二次起飛：沿中心線起飛，加入五邊航線並保持航高', check: (c, S) => { laneTrack(c, S); if (!c.fm.onGround === false && c.alt > (PRACTICE ? 8 : BAND[0]) && c.fm.pos.z < PAT.zN + 60) { S.wait = 4 + Math.random() * 14; S.tracking = true; return true; } } },
+      { text: '第二次起飛：沿中心線起飛，加入五邊航線並保持航高', check: (c, S) => { laneTrack(c, S); if (!c.fm.onGround && c.alt > (PRACTICE ? 8 : BAND[0]) && c.fm.pos.z < PAT.zN + 60) { S.wait = 4 + Math.random() * 14; S.tracking = true; return true; } } },
       { text: '保持五邊航線，等待監評指示…', check: (c, S) => { S.wait -= c.dt; return S.wait <= 0; } },
       { text: '⚠️ 監評：「開始迫降」！立即把油門收到怠速（15% 以下）', enter: (c, st) => { st.t = 0; }, check: (c, S, st) => { st.t += c.dt; S.tracking = false; if (c.inp.thr <= 0.15) { S.react = st.t; S.idle = true; return true; } if (st.t > 3) S.slow = true; }, hint: c => `油門 ${Math.round(c.inp.thr * 100)}%` },
       { text: '怠速滑翔：判斷高度、距離與進場航線，返場降落於跑道上', check: (c, S) => { if (c.inp.thr > 0.2) S.addThr = true; return S.landed; }, hint: c => `高度 ${c.alt.toFixed(0)} m · 空速 ${(c.fm.airspeed * 3.6).toFixed(0)} km/h · 油門 ${Math.round(c.inp.thr * 100)}%` },

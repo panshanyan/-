@@ -71,10 +71,12 @@ function resetPlane(air, o = {}) {
   fm.reset(o.x ?? 0, o.z ?? 50, heading);
   if (air) {
     fm.pos.set(o.x ?? 0, o.y ?? 45, o.z ?? 60);
-    fm.vel.set(0, 0, -1).applyQuaternion(fm.q).multiplyScalar(fm.spec.vref * 1.2);
+    fm.vel.set(0, 0, -1).applyQuaternion(fm.q).multiplyScalar(fm.spec.vref * 1.05);
+    fm.q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), fm.trim.pitch)); // 以配平姿態開始
+    fm.omega = 600;
     fm.onGround = false;
     fm.airTime = 5;
-    setThrottleStick(o.thr ?? 0.5);
+    setThrottleStick((o.thr ?? 0.5) >= 0.5 ? fm.trim.thr : o.thr); // 平飛油門用配平值
   } else {
     setThrottleStick(0);
   }
@@ -382,7 +384,7 @@ function updateAudio(dist) {
   if (!ac) return;
   const t = ac.currentTime, thr = fm.crashed ? 0 : input.thr;
   const glider = fm.spec.glider;
-  const f = (glider ? 140 : 90) + thr * (glider ? 380 : 260) + fm.airspeed * 2;
+  const f = (glider ? 60 : 40) + fm.omega * (glider ? 0.5 : 0.42) + fm.airspeed; // 音高跟著實際轉速，俯衝會變高
   osc.frequency.setTargetAtTime(f, t, 0.08);
   osc2.frequency.setTargetAtTime(f * 0.5, t, 0.08);
   filt.frequency.setTargetAtTime(500 + thr * 2500, t, 0.1);
@@ -590,7 +592,7 @@ function routeAssistPhaseOk(it, p) {
 }
 function routeAssist(A) {
   RA.active = RA.corner = false;
-  if (!A || !cfg.as.route || game.mode !== 'exam' || !examiner.active || !fm || fm.onGround || fm.crashed) { RA.altHold = null; return; }
+  if (!A || !cfg.as.route || game.mode !== 'exam' || !examiner.active || !fm || fm.onGround || fm.crashed) { RA.altHold = RA.bi = null; return; }
   const it = ITEMS[examiner.item];
   if (!it || !routeAssistPhaseOk(it, examiner.phase)) { RA.altHold = null; return; }
   const grp = it.id === 'eight' ? guides.eight : guides.pattern;
@@ -640,7 +642,7 @@ function updateHud(dt) {
 }
 
 // ---------- 主迴圈 ----------
-const lastVel = new THREE.Vector3();
+const lastVel = new THREE.Vector3(), surfView = { ail: 0, ele: 0, rud: 0 };
 let last = performance.now(), crashTimer = 0, accum = 0;
 const STEP = 1 / 120;
 const tmp = new THREE.Vector3();
@@ -693,7 +695,9 @@ function frame(now) {
   mdl.group.scale.setScalar(vs);
   mdl.group.position.copy(fm.pos).add(tmp.set(0, (vs - 1) * fm.gearH, 0).applyQuaternion(fm.q));
   mdl.group.quaternion.copy(fm.q);
-  mdl.update(input, fm.crashed ? 0 : input.thr * (fm.spec.glider ? 70 : 90) + (input.thr > 0.02 ? 15 : 0), dt);
+  // 舵面與螺旋槳顯示真實狀態（含伺服機延遲、自穩修正），不是搖桿位置
+  surfView.ail = fm.surf.ail - fm.trim.ail; surfView.ele = fm.surf.ele - fm.trim.ele; surfView.rud = fm.surf.rud - fm.trim.rud;
+  mdl.update(surfView, fm.crashed ? 0 : fm.omega, dt);
 
   // 地面陰影
   const gh = terrainHeight(fm.pos.x, fm.pos.z);
@@ -1045,7 +1049,7 @@ function buildMenu() {
     b.onclick = () => { if (k === 'assist') cfg.assist = !cfg.assist; else cfg.as[k] = !cfg.as[k]; save(); buildMenu(); updateAssistBtn(); };
     asEl.appendChild(b);
   }
-  opts('fmodeSel', [['stab', '水平自穩模式', '放開副翼／升降會自動改平，坡度限 50°、俯仰限 30°（類似教練機的自穩）'], ['manual', '全手動模式', '搖桿直接控制舵面角速率，不會自動改平，考照建議用這個練']], 'fmode', () => {});
+  opts('fmodeSel', [['stab', '水平自穩模式', '放開副翼／升降會自動改平，坡度限 50°、俯仰限 30°（類似教練機的自穩）'], ['manual', '全手動模式', '搖桿直接控制舵面角度，不會自動改平，考照建議用這個練']], 'fmode', () => {});
   opts('ctrlSel', [['stick', '模擬搖桿', '左右兩支虛擬搖桿，最接近真實遙控器'], ['buttons', '按鈕式', '上下左右按鈕，按住加舵、放開回中，油門按住增減；適合不習慣搖桿的人']], 'ctrl', () => { buildButtons(); setThrottleStick(input.thr); });
   opts('siteSel', [['zhutian', '竹田飛行場', '依空拍圖概略重建：水泥跑道、直升機坪、停車場、河道'], ['std', '標準練習場', '柏油跑道、機棚、池塘']], 'site', () => { toast('切換場地中…'); setTimeout(() => location.reload(), 300); });
   opts('camSel', [[1, '地面目視', '站在跑道邊看飛機，最像真實飛 RC'], [0, '第三人稱', '鏡頭跟在飛機後方'], [2, '第一人稱', '從機頭看出去（FPV）']], 'cam', () => setCam(cfg.cam));

@@ -6,6 +6,14 @@ export function routeAssistCore(fm, input, pts, len, opt, RA) {
   const N = pts.length;
   let best = 0, bd = 1e18;
   for (let i = 0; i < N; i++) { const dx = pts[i][0] - fm.pos.x, dz = pts[i][1] - fm.pos.z, d = dx * dx + dz * dz; if (d < bd) { bd = d; best = i; } }
+  // 8 字交叉點：優先沿用上一刻附近的航段，避免在 P5 認錯圈
+  if (opt.eight && RA.bi != null) {
+    const n0 = pts[RA.bi];
+    let b2 = RA.bi, d2 = 1e18;
+    if (n0) for (let k = -45; k <= 45; k++) { const i = ((RA.bi + k) % N + N) % N, dx = pts[i][0] - fm.pos.x, dz = pts[i][1] - fm.pos.z, d = dx * dx + dz * dz; if (d < d2) { d2 = d; b2 = i; } }
+    if (d2 < 900 && d2 < bd + 600) best = b2;
+  }
+  RA.bi = opt.eight ? best : null;
   const e = fm.euler();
   const hx = -Math.sin(e.y), hz = -Math.cos(e.y);
   const at = k => pts[((best + k) % N + N) % N];
@@ -14,7 +22,7 @@ export function routeAssistCore(fm, input, pts, len, opt, RA) {
   if (opt.eight) dir = (hx * nx + hz * nz) >= 0 ? 1 : -1;
   else if (hx * nx + hz * nz < -0.3 * Math.hypot(nx, nz)) return; // 逆向飛行時不介入
   const step = len / N;
-  const ahead = Math.round((opt.eight ? Math.max(14, fm.airspeed * 1.1) : Math.max(22, fm.airspeed * 1.8)) / step);
+  const ahead = Math.round((opt.eight ? Math.max(14, fm.airspeed * 1.25) : Math.max(22, fm.airspeed * 1.8)) / step);
   const tp = at(dir * ahead);
   const t0 = at(dir * 2), t1 = at(dir * Math.round(ahead * 1.6));
   const a0 = Math.atan2(t0[0] - pts[best][0], t0[1] - pts[best][1]), a1 = Math.atan2(t1[0] - tp[0], t1[1] - tp[1]);

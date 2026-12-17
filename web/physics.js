@@ -1,32 +1,102 @@
-// 簡化但具真實感的固定翼 RC 飛機物理模型
-// 機身座標：前方 = -Z，上方 = +Y，右方 = +X
+// 固定翼 RC 飛機物理模型 v2（六自由度剛體＋分段氣動力）
+//
+// 舊版是「搖桿 → 目標角速度」；這一版只算力與力矩，飛機怎麼轉完全由氣流決定。
+// 做法參考兩個開源專案的原理，程式為重新撰寫，未複製其原始碼：
+//   FlightGear／YASim：把機翼、尾翼切成許多小段，每段用自己的攻角、空速算升阻力
+//   JSBSim：無刷馬達三常數模型、螺旋槳反扭力／P 因子／陀螺力矩、Dryden 亂流、彈簧阻尼起落架
+//
+// 機身座標：前方 = -Z，上方 = +Y，右方 = +X；角速度 w：x=俯仰（抬頭+）、y=偏航（左+）、z=滾轉（左+）
+// pos 是模型原點（不是重心），重心在 spec.cg；vel 是重心速度
 import { Vector3, Quaternion, Euler } from 'three';
 
-const RHO = 1.225, G = 9.81, D2R = Math.PI / 180;
+const RHO = 1.225, G = 9.81, D2R = Math.PI / 180, NU = 1.48e-5, SUB = 4;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const smooth = (x, a, b) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
+// 單位：m、kg、s；角度為度。wing.x / tail.x 等 z 座標為前緣位置
 export const PLANES = {
+  // 尺寸依 FMS Ranger 1220 公開規格：翼展 1220、長 947、翼面積 25.4 dm²、10x5 槳、3136-1200KV、3S、重心距前緣 50–60 mm
+  // 轉動慣量、翼型係數、舵面角度為估計值，可用實飛資料校正
   trainer: {
-    name: '練習機', mass: 1.1, S: 0.254, span: 1.22, length: 0.95, detail: 'trainer', wingY: 0.12,
-    CL0: 0.28, CLa: 4.8, trimA: -0.9, stall: 14, CD0: 0.04, k: 0.06,
-    thrust: 12, vprop: 30, rates: [110, 150, 90], vref: 14,
-    stabP: 24, stabY: 6, dihedral: 3.0, propwash: 0.35, resp: 6, autoR: 0.35,
-    color: 0xffc41f, accent: 0xd32f2f, highWing: true,
+    name: '練習機', mass: 1.1, span: 1.22, length: 0.95, detail: 'trainer', wingY: 0.12,
+    vref: 14, dihedral: 3.0, color: 0xffc41f, accent: 0xd32f2f, highWing: true,
+    cg: [0, 0.0, -0.095], inertia: [0.030, 0.049, 0.026],
+    wing: { z: -0.15, y: 0.125, chord: 0.208, tip: 0.208, dih: 4.5, inc: 2.0, wash: 1.0, a0: -3.4, cm0: -0.06, stall: 12.5, cd0: 0.016 },
+    ail: { from: 0.49, to: 0.86, tau: 0.40, max: 18, diff: 0.75 },
+    tail: { z: 0.36, y: 0.052, span: 0.46, chord: 0.15, inc: 0, tau: 0.56, max: 23 },
+    fin: { z: 0.355, y: 0.07, h: 0.165, chord: 0.165, tau: 0.50, max: 24 },
+    fus: { cda: 0.0062, vol: 0.0062, side: [[-0.33, 0, 0.026], [-0.12, 0.02, 0.034], [0.09, 0.03, 0.024], [0.28, 0.045, 0.014]] },
+    motor: { kv: 1200, R: 0.25, I0: 1.2, volt: 11.4, J: 7.5e-5 },
+    prop: { D: 0.254, pitch: 0.127, z: -0.452, y: -0.006, down: 3, right: 1.5 },
+    gear: { x: 0.135, z: -0.035, nz: -0.39, k: 800, c: 15 },
   },
   sport: {
-    name: '特技機', mass: 1.0, S: 0.30, span: 1.2, length: 1.15,
-    CL0: 0.0, CLa: 4.5, trimA: 2.2, stall: 16, CD0: 0.05, k: 0.07,
-    thrust: 17, vprop: 33, rates: [320, 420, 220], vref: 13,
-    stabP: 4, stabY: 3, dihedral: 0.2, propwash: 1.1, resp: 10,
-    color: 0xf5f5f5, accent: 0x1565c0, highWing: false, wingY: -0.04,
+    name: '特技機', mass: 1.0, span: 1.2, length: 1.15,
+    vref: 13, dihedral: 0.2, color: 0xf5f5f5, accent: 0x1565c0, highWing: false, wingY: -0.04,
+    cg: [0, -0.005, -0.140], inertia: [0.036, 0.052, 0.020],
+    wing: { z: -0.213, y: -0.04, chord: 0.25, tip: 0.25, dih: 0.5, inc: 0, wash: 0, a0: 0, cm0: 0, stall: 13.5, cd0: 0.017 },
+    ail: { from: 0.40, to: 0.95, tau: 0.46, max: 26, diff: 1 },
+    tail: { z: 0.414, y: 0.02, span: 0.48, chord: 0.155, inc: 0, tau: 0.62, max: 28 },
+    fin: { z: 0.394, y: 0.047, h: 0.18, chord: 0.18, tau: 0.62, max: 32 },
+    fus: { cda: 0.0065, vol: 0.0075, side: [[-0.42, 0, 0.030], [-0.16, 0.01, 0.042], [0.10, 0.01, 0.030], [0.34, 0.01, 0.016]] },
+    motor: { kv: 1000, R: 0.10, I0: 1.5, volt: 11.4, J: 1.5e-4 },
+    prop: { D: 0.305, pitch: 0.152, z: -0.595, y: 0, down: 0.5, right: 1.5 },
+    gear: { x: 0.12, z: -0.1, nz: -0.46, k: 800, c: 15 },
   },
   glider: {
-    name: '滑翔機', mass: 1.1, S: 0.36, span: 2.0, length: 1.2,
-    CL0: 0.45, CLa: 5.2, trimA: 0, stall: 12, CD0: 0.022, k: 0.035,
-    thrust: 7, vprop: 26, rates: [110, 110, 70], vref: 12,
-    stabP: 10, stabY: 7, dihedral: 4.5, propwash: 0.25, resp: 5, autoR: 0.3,
-    color: 0xffffff, accent: 0xff6d00, highWing: true, glider: true, wingY: 0.06,
+    name: '滑翔機', mass: 1.1, span: 2.0, length: 1.2,
+    vref: 12, dihedral: 4.5, color: 0xffffff, accent: 0xff6d00, highWing: true, glider: true, wingY: 0.06,
+    cg: [0, 0.0, -0.137], inertia: [0.040, 0.095, 0.070],
+    wing: { z: -0.195, y: 0.08, chord: 0.18, tip: 0.145, dih: 4.5, inc: 2.0, wash: 1.5, a0: -3.6, cm0: -0.07, stall: 12.5, cd0: 0.012 },
+    ail: { from: 0.40, to: 0.84, tau: 0.38, max: 18, diff: 0.6 },
+    tail: { z: 0.432, y: 0.26, span: 0.38, chord: 0.15, inc: 0, tau: 0.56, max: 24 },
+    fin: { z: 0.412, y: 0.036, h: 0.27, chord: 0.17, tau: 0.50, max: 24 },
+    fus: { cda: 0.0020, vol: 0.0045, side: [[-0.42, 0, 0.024], [-0.16, 0, 0.030], [0.10, 0, 0.014], [0.34, 0, 0.010]] },
+    motor: { kv: 1150, R: 0.27, I0: 1.0, volt: 11.4, J: 4.5e-5 },
+    prop: { D: 0.229, pitch: 0.127, z: -0.6, y: 0, down: 3, right: 1.5, fold: true },
+    gear: { x: 0.12, z: -0.05, nz: -0.48, k: 800, c: 15, skid: true },
   },
 };
+for (const s of Object.values(PLANES)) s.S = s.span * (s.wing.chord + s.wing.tip) / 2;
+
+// ---------- 建立氣動力分段 ----------
+function buildStrips(s) {
+  const out = [];
+  const [gx, gy, gz] = s.cg;
+  // n=法線、c=前向弦線、r=四分之一弦點相對重心
+  const add = (o) => { o.r = [o.r[0] - gx, o.r[1] - gy, o.r[2] - gz]; o.sep = 1; o.al = 0; out.push(o); };
+  const w = s.wing, N = 8, half = s.span / 2, AR = s.span * s.span / s.S;
+  for (const side of [1, -1]) for (let i = 0; i < N; i++) {
+    const eta = (i + 0.5) / N, x = eta * half, ch = w.chord + (w.tip - w.chord) * eta;
+    const G1 = w.dih * D2R * side, inc = (w.inc - w.wash * eta) * D2R;
+    // 副翼涵蓋此段的比例
+    const a = i / N, b = (i + 1) / N, cov = Math.max(0, Math.min(b, s.ail.to) - Math.max(a, s.ail.from)) / (b - a);
+    const c = [0, Math.sin(inc), -Math.cos(inc)];
+    const n = [-Math.sin(G1) * Math.cos(inc), Math.cos(G1) * Math.cos(inc), Math.sin(inc)];
+    add({
+      kind: 0, side, S: ch * half / N, ch, c, n, AR, kInd: 0.75 + 0.8 * eta ** 3,
+      r: [side * x, w.y + x * Math.tan(Math.abs(G1)), w.z + w.chord * 0.25],
+      a0: w.a0 * D2R, cm0: w.cm0, stall: w.stall * D2R, cd0: w.cd0, tau: s.ail.tau * cov, gapS: 1,
+    });
+  }
+  const t = s.tail, art = t.span / t.chord * 1.1;
+  for (const side of [1, -1]) for (let i = 0; i < 2; i++) {
+    const inc = t.inc * D2R;
+    add({
+      kind: 1, side, S: t.chord * t.span / 4, ch: t.chord, c: [0, Math.sin(inc), -Math.cos(inc)], n: [0, Math.cos(inc), Math.sin(inc)], AR: art, kInd: 1,
+      r: [side * t.span / 2 * (i + 0.5) / 2, t.y, t.z + t.chord * 0.28], a0: 0, cm0: 0, stall: 12 * D2R, cd0: 0.018, tau: t.tau,
+    });
+  }
+  const f = s.fin, arf = f.h / f.chord * 1.6;
+  for (let i = 0; i < 2; i++) add({
+    kind: 2, side: 0, S: f.chord * f.h / 2, ch: f.chord, c: [0, 0, -1], n: [1, 0, 0], AR: arf, kInd: 1,
+    r: [0, f.y + f.h * (i + 0.5) / 2, f.z + f.chord * 0.3], a0: 0, cm0: 0, stall: 15 * D2R, cd0: 0.018, tau: f.tau,
+  });
+  for (const o of out) o.s = [o.c[1] * o.n[2] - o.c[2] * o.n[1], o.c[2] * o.n[0] - o.c[0] * o.n[2], o.c[0] * o.n[1] - o.c[1] * o.n[0]];
+  return out;
+}
+
+const _q = new Quaternion(), _e = new Euler(), _v = new Vector3();
 
 export class FlightModel {
   constructor(spec, terrainHeight) {
@@ -35,12 +105,38 @@ export class FlightModel {
     this.pos = new Vector3();
     this.vel = new Vector3();
     this.q = new Quaternion();
-    this.w = new Vector3();         // 機身角速度 (rad/s): x=俯仰, y=偏航, z=滾轉
-    this.wind = new Vector3();
-    this.gust = 0;
-    this.t = 0;
+    this.w = new Vector3();
+    this.wind = new Vector3();   // 10 m 高處的平均風
+    this.gust = 0;               // 亂流強度 0~1
     this.gearH = 0.14;
+    this.rng = Math.random;
+    this.strips = buildStrips(spec);
+    const p = spec.prop, dn = p.down * D2R, rt = p.right * D2R;
+    this.pAxis = [Math.sin(rt), -Math.sin(dn), -Math.cos(dn) * Math.cos(rt)];
+    this.pR = [-spec.cg[0], p.y - spec.cg[1], p.z - spec.cg[2]];
+    this.pA = Math.PI * p.D * p.D / 4;
+    this.J0 = 1.22 * p.pitch / p.D;  // 零推力前進比
+    this.F = [0, 0, 0]; this.M = [0, 0, 0];
+    this.turb = { u: 0, v: 0, w: 0, p: 0 };
+    this.trim = { ail: 0, ele: 0, rud: 0, pitch: 2 * D2R, thr: 0.5 };
+    this.setupGear();
+    this.surf = { ail: 0, ele: 0, rud: 0 };
     this.reset();
+    this.solveTrim();
+    this.reset();
+  }
+
+  setupGear() {
+    const g = this.spec.gear, cg = this.spec.cg, W = this.spec.mass * G;
+    const L = g.z - g.nz, nose = W * (g.z - cg[2]) / L, main = (W - nose) / 2;
+    const mk = (x, z, load, steer) => ({ x: x - cg[0], z: z - cg[2], y: -this.gearH - load / g.k - cg[1], steer, d: 0 });
+    this.wheels = [mk(g.x, g.z, main, 0), mk(-g.x, g.z, main, 0), mk(0, g.nz, nose, 1)];
+    const s = this.spec;
+    const wy = (s.wing.y ?? 0) + Math.tan(Math.abs(s.wing.dih) * D2R) * s.span / 2 * 0.6;
+    this.hard = [
+      [s.span / 2, wy, s.wing.z + 0.1, '翼尖觸地', 7], [-s.span / 2, wy, s.wing.z + 0.1, '翼尖觸地', 7],
+      [0, 0, -s.length * 0.5, '機頭撞地', 2.5], [0, 0.02, s.length * 0.5, '機尾撞地', 25], [0, s.highWing ? 0.16 : 0.1, -0.05, '機背觸地', 0],
+    ].map(p => ({ x: p[0] - cg[0], y: p[1] - cg[1], z: p[2] - cg[2], why: p[3], vmax: p[4] }));
   }
 
   reset(x = 0, z = 40, heading = 0) {
@@ -53,170 +149,323 @@ export class FlightModel {
     this.crashInfo = '';
     this.airTime = 0;
     this.event = null;
-    this.alpha = 0; this.airspeed = 0; this.prevVh = null;
+    this.alpha = 0; this.beta = 0; this.airspeed = 0; this.stalled = false; this.sepW = 0;
+    this.omega = 0;             // 螺旋槳轉速 rad/s
+    this.esc = 0; this.amps = 0; this.thrust = 0;
+    this.epsCL = 0;             // 主翼升力係數（延遲後傳到尾翼的下洗）
+    this.iP = this.iR = 0; this.stabActive = false;
+    this.surf.ail = this.trim.ail; this.surf.ele = this.trim.ele; this.surf.rud = this.trim.rud;
+    for (const s of this.strips) { s.sep = 1; s.al = 0; }
+    this.turb.u = this.turb.v = this.turb.w = this.turb.p = 0;
+  }
+
+  // ---------- 風：地表風剪＋Dryden 低空亂流 ----------
+  updateWind(dt, hgt, V) {
+    const W = Math.hypot(this.wind.x, this.wind.z);
+    const z0 = 0.03, shear = Math.log((clamp(hgt, 0, 120) + z0) / z0) / Math.log((10 + z0) / z0);
+    const t = this.turb;
+    if (W > 0.01 && this.gust > 0) {
+      const ft = clamp(hgt, 1.5, 300) * 3.281, k = 0.177 + 0.000823 * ft;
+      const sw = 0.22 * W * this.gust * Math.min(1, 0.35 + hgt / 8), su = sw / k ** 0.4;
+      const Lw = clamp(hgt, 1.5, 300), Lu = Lw / k ** 1.2, Va = Math.max(V, W, 2);
+      const rn = () => { let a = 0; for (let i = 0; i < 4; i++) a += this.rng(); return (a - 2) * 1.732; };
+      const ou = (x, s, L) => { const a = Math.exp(-Va * dt / L); return x * a + s * Math.sqrt(1 - a * a) * rn(); };
+      t.u = ou(t.u, su, Lu); t.v = ou(t.v, su, Lu); t.w = ou(t.w, sw, Lw);
+      const b = this.spec.span;
+      t.p = ou(t.p, 0.95 * sw / Math.cbrt(2 * Lw * b * b), 4 * b / Math.PI * 1.5);
+    } else { t.u *= 0.98; t.v *= 0.98; t.w *= 0.98; t.p *= 0.98; }
+    const ux = W > 0.01 ? this.wind.x / W : 0, uz = W > 0.01 ? this.wind.z / W : 1;
+    const a = W * shear + t.u;
+    this.air = [ux * a - uz * t.v, t.w, uz * a + ux * t.v];
+  }
+
+  // ---------- 動力 ----------
+  // 螺旋槳氣動力：n=轉/秒、Va=軸向空速；回傳 [推力, 吸收扭力]
+  propAero(n, Va) {
+    const p = this.spec.prop, D = p.D, v = Math.max(0, Va) / (this.J0 * D);
+    if (p.fold && n < 12) return [0, 0];
+    let T = 0.105 * RHO * D ** 4 * (n * n - 0.35 * n * v - 0.65 * v * v);
+    let Q = 0.043 * RHO * D ** 5 / (2 * Math.PI) * (n * n + 0.2 * n * v - 0.95 * v * v);
+    if (T < 0) T *= 0.18;
+    if (Q < 0) Q *= 0.3;
+    return [T, Q];
+  }
+  motorTorque(thr) {
+    const m = this.spec.motor, Kt = 60 / (2 * Math.PI * m.kv);
+    let I = (thr * m.volt - this.omega * Kt) / m.R;
+    if (I < 0) I = 0;                       // 電調無煞車、不回充
+    this.amps = thr > 0.01 ? I : 0;
+    const fr = this.omega > 1 ? m.I0 * Kt : 0;
+    return I * Kt - fr;
+  }
+
+  // ---------- 所有氣動力＋動力（機身座標，對重心）----------
+  // steady：分離、下洗、轉速取穩態值（配平用）
+  aero(dt, thr, steady) {
+    const F = this.F, M = this.M, w = this.w, sp = this.spec;
+    F[0] = F[1] = F[2] = M[0] = M[1] = M[2] = 0;
+    _q.copy(this.q).invert();
+    _v.set(this.vel.x - this.air[0], this.vel.y - this.air[1], this.vel.z - this.air[2]).applyQuaternion(_q);
+    const vx = _v.x, vy = _v.y, vz = _v.z, V = Math.hypot(vx, vy, vz);
+    this.airspeed = V;
+    this.alpha = V > 0.5 ? Math.atan2(-vy, -vz) : 0;
+    this.beta = V > 0.5 ? Math.atan2(vx, Math.hypot(vy, vz)) : 0;
+    const add = (fx, fy, fz, r) => {
+      F[0] += fx; F[1] += fy; F[2] += fz;
+      M[0] += r[1] * fz - r[2] * fy; M[1] += r[2] * fx - r[0] * fz; M[2] += r[0] * fy - r[1] * fx;
+    };
+
+    // --- 螺旋槳 ---
+    const ax = this.pAxis, D = sp.prop.D, Va = vx * ax[0] + vy * ax[1] + vz * ax[2];
+    if (steady) {
+      let lo = 0, hi = 1500;
+      for (let i = 0; i < 30; i++) { this.omega = (lo + hi) / 2; if (this.motorTorque(thr) > this.propAero(this.omega / 6.2832, Va)[1]) lo = this.omega; else hi = this.omega; }
+    }
+    const [T, Qa] = this.propAero(this.omega / 6.2832, Va);
+    const Qm = this.motorTorque(thr), Jp = sp.motor.J;
+    const dOm = steady ? 0 : (Qm - Qa) / Jp;
+    if (!steady) this.omega = Math.max(0, this.omega + dOm * dt);
+    this.thrust = T;
+    add(T * ax[0], T * ax[1], T * ax[2], this.pR);
+    // 反扭力（機身往螺旋槳反方向滾＝左滾）
+    M[0] -= Qm * ax[0]; M[1] -= Qm * ax[1]; M[2] -= Qm * ax[2];
+    // 陀螺力矩 -w×h
+    const hx = Jp * this.omega * ax[0], hy = Jp * this.omega * ax[1], hz = Jp * this.omega * ax[2];
+    M[0] -= w.y * hz - w.z * hy; M[1] -= w.z * hx - w.x * hz; M[2] -= w.x * hy - w.y * hx;
+    // P 因子：正攻角時右側槳葉推力較大 → 機頭偏左
+    if (T > 0 && V > 1) { const k = 0.35 * T * D / 2; M[1] += k * clamp(this.alpha, -0.6, 0.6); M[0] += k * clamp(this.beta, -0.6, 0.6); }
+    // 滑流（動量理論）與旋流
+    const Vf = Math.max(0, Va), R = D / 2;
+    const vi = T > 0 ? 0.5 * (-Vf + Math.sqrt(Vf * Vf + 2 * T / (RHO * this.pA))) : 0;
+    const swirl = T > 0 ? 0.3 * 2 * Math.max(0, Qa) / (RHO * this.pA * Math.max(2, Vf + vi) * R * R) : 0;
+
+    // --- 地面效應 ---
+    const hb = Math.max(0.05, (this.agl ?? 50) + sp.wing.y) / sp.span, g16 = (16 * hb) ** 2, ge = g16 / (1 + g16);
+    const ARw = sp.span * sp.span / sp.S;
+    const eps = 1.75 * this.epsCL / (Math.PI * ARw) * ge;   // 主翼下洗角
+    const tp = this.turb.p;
+
+    // --- 各翼段 ---
+    let clSum = 0, sSum = 0, sepSum = 0;
+    for (const s of this.strips) {
+      const r = s.r;
+      let ux = vx + w.y * r[2] - w.z * r[1], uy = vy + w.z * r[0] - w.x * r[2], uz = vz + w.x * r[1] - w.y * r[0];
+      if (s.kind === 0) uy += tp * r[0];
+      else if (s.kind === 1) uy += eps * Math.max(0, -vz);
+      // 滑流
+      if (vi > 0.05) {
+        const dz = r[2] - this.pR[2], dy = r[1] - this.pR[1], dx = r[0];
+        const rad = Math.hypot(dx, dy), k = 1 + dz / Math.sqrt(dz * dz + R * R), Rs = R * Math.sqrt((Vf + vi) / (Vf + k * vi)) + 0.06 * dz;
+        const wt = 1 - smooth(rad, Rs * 0.75, Rs * 1.3);
+        if (wt > 0) {
+          uz -= k * vi * wt * 0.9;
+          const sw = swirl * wt;         // 氣流隨槳旋轉（從後看順時針）
+          ux -= sw * dy; uy += sw * dx;
+        }
+      }
+      const c = s.c, n = s.n;
+      const vc = ux * c[0] + uy * c[1] + uz * c[2], vn = ux * n[0] + uy * n[1] + uz * n[2];
+      const V2 = vc * vc + vn * vn;
+      if (V2 < 0.01) continue;
+      const Vs = Math.sqrt(V2), al = Math.atan2(-vn, vc);
+      let de = 0;
+      if (s.kind === 0) { const a = -s.side * this.surf.ail; de = a * (a > 0 ? sp.ail.diff : 1) * sp.ail.max * D2R; }
+      else if (s.kind === 1) de = -this.surf.ele * sp.tail.max * D2R;
+      else de = -this.surf.rud * sp.fin.max * D2R;
+      const Re = Vs * s.ch / NU, reK = clamp(Math.log(Re / 130000), -1.2, 0.8);
+      const ind = s.kInd / (Math.PI * 0.9 * s.AR) * (s.kind === 0 ? ge : 1);
+      const a2 = 5.7, sl = a2 / (1 + a2 * ind);
+      const aa = al - s.a0 + s.tau * de;               // 距零升力角
+      const CLa = sl * aa, ae = al - CLa * ind;        // 有效攻角
+      // 流場分離（Kirchhoff 模型，含時間延遲 → 動態失速與遲滯）
+      const st = s.stall + 2.2 * D2R * reK - 0.25 * s.tau * de * Math.sign(al), sn = s.stall + s.a0 + s.a0 * 0.2;
+      const tc = s.ch / Math.max(3, Vs);
+      const aD = steady ? ae : ae - 2.5 * tc * clamp((al - s.al) / Math.max(dt, 1e-4), -15, 15);
+      const x0 = 1 / (1 + Math.exp(((aD >= 0 ? aD - st : -aD - sn)) / (1.5 * D2R)));
+      if (steady) s.sep = x0; else s.sep += (x0 - s.sep) * Math.min(1, dt / (4 * tc));
+      s.al = al;
+      const x = s.sep, kf = (1 + Math.sqrt(x)) / 2;
+      const pl = smooth(Math.abs(ae), st + 2 * D2R, st + 14 * D2R), sa = Math.sin(al), ca = Math.cos(al);
+      const eff = Math.max(0.3, x);
+      const CL = CLa * kf * kf * (1 - pl) + (1.05 * Math.sin(2 * al) + 0.5 * s.tau * de * eff) * pl;
+      const CD = s.cd0 * Math.exp(-0.35 * reK) + 0.008 * CL * CL + CL * CL * ind * (1 - pl) + 0.012 * Math.abs(de) + (1 - x) * (0.03 + 1.8 * sa * sa);
+      const CN = CL * ca + CD * sa;
+      const Cm = (s.cm0 - 0.55 * s.tau * de) * x * (1 - pl) - (1 - x) * 0.2 * CN;
+      const q = 0.5 * RHO * V2 * s.S, L = q * CL, Dg = q * CD;
+      // 升力方向 = n cosα + c sinα；阻力方向 = -(c cosα - n sinα)
+      const fn = L * ca + Dg * sa, fc = L * sa - Dg * ca;
+      add(n[0] * fn + c[0] * fc, n[1] * fn + c[1] * fc, n[2] * fn + c[2] * fc, r);
+      const m = q * s.ch * Cm;
+      M[0] += m * s.s[0]; M[1] += m * s.s[1]; M[2] += m * s.s[2];
+      if (s.kind === 0) { clSum += CL * s.S; sSum += s.S; sepSum += (1 - x) * s.S; }
+    }
+    const CLw = clSum / (sSum || 1);
+    this.CL = CLw; this.sepW = sepSum / (sSum || 1);
+    if (steady) this.epsCL = CLw;
+    else this.epsCL += (CLw - this.epsCL) * Math.min(1, dt * Math.max(2, V) / (sp.tail.z - sp.wing.z));
+
+    // --- 機身：正面阻力、側向橫流、Munk 不穩定力矩 ---
+    const qb = 0.5 * RHO * V;
+    add(-qb * sp.fus.cda * vx, -qb * sp.fus.cda * vy, -qb * sp.fus.cda * vz, [0, 0.0, 0]);
+    for (const [z, y, A] of sp.fus.side) {
+      const r = [0, y - sp.cg[1], z - sp.cg[2]];
+      const ux = vx + w.y * r[2] - w.z * r[1], uy = vy - w.x * r[2];
+      const k = 0.5 * RHO * A;
+      add(-k * ux * (0.9 * Math.abs(ux) + 0.25 * V), -k * 0.8 * uy * (0.9 * Math.abs(uy) + 0.2 * V), 0, r);
+    }
+    const mk = RHO * sp.fus.vol * 0.7 * -vz;
+    M[1] -= mk * vx; M[0] -= mk * vy;
+  }
+
+  // ---------- 配平：求平飛時的攻角、油門與三舵微調 ----------
+  solveTrim() {
+    const V = this.spec.vref, sp = this.spec, W = sp.mass * G;
+    this.air = [0, 0, 0]; this.agl = 50; this.w.set(0, 0, 0);
+    const x = [4 * D2R, 0.5, 0, 0, 0, 0]; // 攻角、油門、升降、副翼、方向舵、坡度
+    const ev = y => {
+      this.q.setFromEuler(_e.set(y[0], 0, y[5], 'YXZ'));
+      this.vel.set(0, 0, -V);
+      this.surf.ele = y[2]; this.surf.ail = y[3]; this.surf.rud = y[4];
+      for (let i = 0; i < 6; i++) this.aero(0, y[1], true);
+      const f = _v.set(...this.F).applyQuaternion(this.q);
+      return [f.x / W, (f.y - W) / W, f.z / W, this.M[0] * 5, this.M[1] * 5, this.M[2] * 5];
+    };
+    let f = ev(x);
+    for (let it = 0; it < 40; it++) {
+      const A = f.map(v => [0, 0, 0, 0, 0, 0, -v]);
+      for (let j = 0; j < 6; j++) { const y = x.slice(); y[j] += 1e-3; const g = ev(y); for (let i = 0; i < 6; i++) A[i][j] = (g[i] - f[i]) / 1e-3; }
+      for (let i = 0; i < 6; i++) { // 高斯消去
+        let p = i; for (let k = i + 1; k < 6; k++) if (Math.abs(A[k][i]) > Math.abs(A[p][i])) p = k;
+        [A[i], A[p]] = [A[p], A[i]]; if (Math.abs(A[i][i]) < 1e-9) A[i][i] = 1e-9;
+        for (let k = 0; k < 6; k++) if (k !== i) { const m = A[k][i] / A[i][i]; for (let l = i; l < 7; l++) A[k][l] -= m * A[i][l]; }
+      }
+      for (let i = 0; i < 6; i++) x[i] += clamp(A[i][6] / A[i][i], -0.1, 0.1) * 0.8;
+      x[1] = clamp(x[1], 0, 1);
+      f = ev(x);
+    }
+    this.trimErr = Math.max(...f.map(Math.abs));
+    this.trim = { pitch: x[0], thr: x[1], ele: x[2], ail: x[3], rud: x[4] };
+  }
+
+  // ---------- 自穩／輔助 → 舵面指令（-1..1，含微調）----------
+  control(dt, ctrl) {
+    const s = this.spec, lvl = ctrl.assistLvl ?? 1;
+    let ail = ctrl.ail, ele = ctrl.ele, rud = ctrl.rud;
+    const on = !!ctrl.stab && !this.onGround;
+    if (on && !this.stabActive) this.iP = this.iR = 0;
+    this.stabActive = on;
+    if (on) {
+      // 水平自穩：像飛控一樣由姿態誤差 → 目標角速度 → 打舵，舵面力量仍受空速限制
+      const e = _e.setFromQuaternion(this.q, 'YXZ'), rt = Math.max(0.3, ctrl.rate || 1);
+      const desB = clamp(-ctrl.ail / rt, -1, 1) * 50 * D2R, desP = this.trim.pitch + clamp(ctrl.ele / rt, -1, 1) * 28 * D2R;
+      const V = Math.max(6, this.airspeed), sc = clamp((s.vref / V) ** 2, 0.4, 2.2);
+      const psi = G * Math.tan(clamp(e.z, -1, 1)) / V;   // 協調轉彎所需偏航率
+      const wz = clamp((desB - e.z) * 4.5, -2.4, 2.4), wx = clamp((desP - e.x) * 3, -1.4, 1.4) + psi * Math.sin(e.z);
+      const ez = wz - this.w.z, ex = wx - this.w.x;
+      this.iR = clamp(this.iR + ez * dt * 0.5, -0.25, 0.25); this.iP = clamp(this.iP + ex * dt * 1.2, -0.6, 0.6);
+      ail = clamp(-(ez * 0.28 + this.iR) * sc, -1, 1);
+      ele = clamp((ex * 0.38 + this.iP) * sc, -1, 1);
+      rud = clamp(ctrl.rud + (this.w.y - psi * Math.cos(e.z)) * 0.18 * sc + this.beta * 0.8, -1, 1);
+    }
+    if (ctrl.assistStall && !this.onGround) {
+      const m = this.alpha - 0.78 * (s.wing.stall + 2) * D2R;
+      if (m > 0) ele -= clamp(m * 9, 0, 1.4) * lvl;
+    }
+    if (ctrl.assistCoord && !this.onGround) rud += clamp(this.beta * 2.2, -0.6, 0.6) * lvl;
+    const t = this.trim;
+    // 伺服機：60°/0.13 s，行程有限
+    const mv = (k, cmd, max) => { const st = 460 / max * dt, d = clamp(cmd, -1.15, 1.15) - this.surf[k]; this.surf[k] += clamp(d, -st, st); };
+    mv('ail', ail + t.ail, s.ail.max); mv('ele', ele + t.ele, s.tail.max); mv('rud', rud + t.rud, s.fin.max);
   }
 
   // ctrl: {thr 0..1, ail -1..1 (右=+), ele -1..1 (拉=+ 抬頭), rud -1..1 (右=+)}
   step(dt, ctrl) {
     if (this.crashed) return;
-    const s = this.spec;
-    this.t += dt;
-    const fwd = new Vector3(0, 0, -1).applyQuaternion(this.q);
-    const up = new Vector3(0, 1, 0).applyQuaternion(this.q);
-    const right = new Vector3(1, 0, 0).applyQuaternion(this.q);
-
-    // 陣風
-    const g = 1 + 0.35 * Math.sin(this.t * 0.7) * Math.sin(this.t * 1.9 + 1) * this.gust;
-    const air = this.vel.clone().sub(this.wind.clone().multiplyScalar(g));
-    const V = air.length();
-    const vb = air.clone().applyQuaternion(this.q.clone().invert());
-    const alpha = V > 0.5 ? Math.atan2(-vb.y, -vb.z) : 0;
-    const beta = V > 0.5 ? Math.atan2(vb.x, -vb.z) : 0;
-    this.alpha = alpha; this.airspeed = V;
-    const qbar = 0.5 * RHO * V * V;
-
-    // 升力係數（含失速）
-    const as = s.stall * D2R;
-    let CL;
-    const lin = s.CL0 + s.CLa * alpha;
-    if (Math.abs(alpha) < as) CL = lin;
-    else {
-      const edge = s.CL0 + s.CLa * as * Math.sign(alpha);
-      const fall = Math.min(1, (Math.abs(alpha) - as) / (8 * D2R));
-      CL = edge * (1 - fall) + 0.9 * Math.sin(2 * alpha) * fall;
-    }
-    this.stalled = Math.abs(alpha) > as && V > 2;
-    const CD = s.CD0 + s.k * CL * CL + (this.stalled ? 0.6 * Math.abs(Math.sin(alpha)) : 0);
-
-    const F = new Vector3(0, -s.mass * G, 0);
-    if (V > 0.3) {
-      const vhat = air.clone().divideScalar(V);
-      const ldir = up.clone().sub(vhat.clone().multiplyScalar(up.dot(vhat)));
-      if (ldir.lengthSq() > 1e-6) F.addScaledVector(ldir.normalize(), qbar * s.S * CL);
-      F.addScaledVector(vhat, -qbar * s.S * CD);
-      // 側向力（機身／垂尾）
-      F.addScaledVector(right, -air.dot(right) * V * 0.5 * RHO * s.S * 0.6);
-    }
-    const vfwd = Math.max(0, air.dot(fwd));
-    const T = ctrl.thr * s.thrust * Math.max(0, 1 - vfwd / s.vprop);
-    F.addScaledVector(fwd, T);
-
-    // 角速度：舵面效率隨空速，升降/方向舵另受螺旋槳氣流影響
-    const aA = Math.min(1.3, V / s.vref);
-    const aP = Math.min(1.3, Math.max(V / s.vref, s.propwash * ctrl.thr));
-    const qn = Math.min(2, (V / s.vref) ** 2);
-    const target = new Vector3(
-      ctrl.ele * s.rates[0] * D2R * aP,
-      -ctrl.rud * s.rates[2] * D2R * aP,
-      -ctrl.ail * s.rates[1] * D2R * aA,
-    );
-    // 水平自穩模式（姿態模式）：副翼／升降舵搖桿改為指定坡度與俯仰角，放開自動改平
-    // 全手動模式：搖桿直接控制舵面（角速率），飛機不會自己改平
-    this.stabActive = !!ctrl.stab && !this.onGround;
-    if (this.stabActive) {
-      const e = new Euler().setFromQuaternion(this.q, 'YXZ');
-      const maxB = 50 * D2R, maxP = 30 * D2R;
-      const desB = -ctrl.ail * maxB / Math.max(0.3, ctrl.rate || 1), desP = ctrl.ele * maxP / Math.max(0.3, ctrl.rate || 1) + Math.min(0.5, Math.abs(e.z)) * 0.12;
-      const lim = (v, m) => Math.max(-m, Math.min(m, v));
-      const auth = Math.max(Math.min(aA, 1), 0.35);
-      target.z = lim((lim(desB, maxB) - e.z) * 3.2, s.rates[1] * D2R) * auth;
-      target.x = lim((lim(desP, maxP) - e.x) * 2.6, s.rates[0] * D2R) * Math.max(Math.min(aP, 1), 0.35);
-    }
-    // 上反角效應：全手動時練習機／滑翔機也會非常緩慢地自己改平坡度（不影響俯仰）
-    if (!this.stabActive && !this.onGround && s.autoR) {
-      const e = new Euler().setFromQuaternion(this.q, 'YXZ');
-      if (Math.abs(e.z) < 1.3) target.z += -e.z * s.autoR * Math.max(0, 1 - Math.abs(ctrl.ail) * 3) * Math.min(aA, 1);
-    }
-    // 輔助模式：失速保護（攻角接近失速時自動壓機頭）、自動協調轉彎（自動方向舵消除側滑）
-    if (ctrl.assistStall && !this.onGround) {
-      const m = alpha - 0.7 * s.stall * D2R;
-      if (m > 0) target.x -= m * 10 * (ctrl.assistLvl ?? 1);
-    }
-    if (ctrl.assistCoord && !this.onGround) target.y += -beta * 3 * (ctrl.assistLvl ?? 1);
-    // 地面：前輪轉向（低速可原地小半徑掉頭，高速時轉向量遞減）
-    if (this.onGround) {
-      const gs = Math.hypot(this.vel.x, this.vel.z);
-      target.y += -ctrl.rud * Math.min(1.1, gs / 1.6) * (gs > 7 ? 7 / gs : 1);
-    }
-    // 機頭自然跟隨航跡（速度向量的旋轉），舵量是在此之上的額外角速度
-    if (V > 3 && !this.onGround) {
-      const vh = air.clone().divideScalar(V);
-      if (this.prevVh) {
-        const wf = this.prevVh.clone().cross(vh).divideScalar(dt).applyQuaternion(this.q.clone().invert());
-        if (wf.length() < 4) { target.x += wf.x * (this.stabActive ? 0 : 0.6); target.y += wf.y; }
+    const cg = this.spec.cg;
+    // 模型原點 → 重心
+    _v.set(cg[0], cg[1], cg[2]).applyQuaternion(this.q);
+    this.cgp = this.cgp || new Vector3();
+    this.cgp.copy(this.pos).add(_v);
+    this.agl = this.pos.y - this.h(this.pos.x, this.pos.z);
+    this.updateWind(dt, this.agl, this.airspeed);
+    this.touch = false;
+    const wasAir = !this.onGround, air0 = this.airTime;
+    const sub = dt / SUB;
+    for (let i = 0; i < SUB && !this.crashed; i++) this.sub(sub, ctrl);
+    _v.set(cg[0], cg[1], cg[2]).applyQuaternion(this.q);
+    this.pos.copy(this.cgp).sub(_v);
+    if (this.crashed) return;
+    if (this.touch) {
+      if (wasAir && air0 > 3) {
+        const vy = this.tdVy;
+        this.event = { type: 'landing', text: vy < 1.5 ? '完美降落！' : '安全降落', score: Math.hypot(this.vel.x, this.vel.z), vy };
       }
-      this.prevVh = vh;
-    } else this.prevVh = null;
-    const damp = [Math.max(aP, 0.15), Math.max(aP, 0.15), Math.max(aA, 0.15)];
-    const acc = new Vector3(
-      (target.x - this.w.x) * s.resp * damp[0] - s.stabP * (alpha - (s.trimA || 0) * D2R) * qn,
-      (target.y - this.w.y) * s.resp * damp[1] - s.stabY * beta * qn,
-      (target.z - this.w.z) * s.resp * damp[2] + s.dihedral * beta * qn,
-    );
-    // 失速時機翼下沉（翼尖失速傾向）
-    if (this.stalled) acc.z += Math.sin(this.t * 3.1) * 4 * Math.min(1, V / s.vref);
-    this.w.addScaledVector(acc, dt);
-
-    // 積分
-    this.vel.addScaledVector(F, dt / s.mass);
-    this.pos.addScaledVector(this.vel, dt);
-    const wl = this.w.length();
-    if (wl > 1e-6) {
-      const dq = new Quaternion().setFromAxisAngle(this.w.clone().divideScalar(wl), wl * dt);
-      this.q.multiply(dq).normalize();
-    }
-
-    this.ground(dt, ctrl);
-    if (!this.onGround) this.airTime += dt;
+      this.airTime = 0;
+    } else this.airTime += dt;
+    this.onGround = this.touch;
+    this.stalled = this.sepW > 0.28 && this.airspeed > 2 && !this.onGround;
   }
 
-  ground(dt, ctrl) {
-    const s = this.spec;
-    const gh = this.h(this.pos.x, this.pos.z);
-    // 檢查翼尖、機頭、機尾是否撞地
-    const wy = s.wingY ?? 0;
-    const pts = [[s.span / 2, wy, 0], [-s.span / 2, wy, 0], [0, 0.05, -s.length * 0.5], [0, 0.1, s.length * 0.5]];
-    for (const p of pts) {
-      const wp = new Vector3(...p).applyQuaternion(this.q).add(this.pos);
-      if (wp.y < this.h(wp.x, wp.z) - 0.02) {
-        return this.crash(p[2] < 0 ? '機頭撞地' : (p[0] ? '翼尖觸地' : '機尾撞地'));
+  sub(dt, ctrl) {
+    const s = this.spec, w = this.w, I = s.inertia;
+    this.control(dt, ctrl);
+    this.esc += (ctrl.thr - this.esc) * Math.min(1, dt / 0.06);   // 電調緩啟動
+    this.aero(dt, this.esc, false);
+    const f = _v.set(this.F[0], this.F[1], this.F[2]).applyQuaternion(this.q);
+    let fx = f.x, fy = f.y - s.mass * G, fz = f.z;
+    const m = this.M;
+    let mx = m[0], my = m[1], mz = m[2];
+
+    // ---- 接地：三輪避震＋輪胎摩擦，其餘硬點 ----
+    const low = this.cgp.y - this.h(this.cgp.x, this.cgp.z) < s.span;
+    if (low) {
+      const R = (x, y, z) => new Vector3(x, y, z).applyQuaternion(this.q);
+      const iq = this.q.clone().invert();
+      const ww = new Vector3().copy(w).applyQuaternion(this.q);
+      const push = (r, Fx, Fy, Fz) => {
+        fx += Fx; fy += Fy; fz += Fz;
+        const t = new Vector3(r.y * Fz - r.z * Fy, r.z * Fx - r.x * Fz, r.x * Fy - r.y * Fx).applyQuaternion(iq);
+        mx += t.x; my += t.y; mz += t.z;
+      };
+      const g = s.gear, spd = Math.hypot(this.vel.x, this.vel.z);
+      for (const h of this.wheels) {
+        const r = R(h.x, h.y, h.z), px = this.cgp.x + r.x, pz = this.cgp.z + r.z;
+        const d = this.h(px, pz) - (this.cgp.y + r.y);
+        if (d <= 0) continue;
+        const ux = this.vel.x + ww.y * r.z - ww.z * r.y, uy = this.vel.y + ww.z * r.x - ww.x * r.z, uz = this.vel.z + ww.x * r.y - ww.y * r.x;
+        if (!this.touch && !this.onGround) this.tdVy = Math.max(0, -uy);
+        this.touch = true;
+        if (uy < -5) return this.crash('落地太重 (' + (-uy).toFixed(1) + ' m/s)');
+        const N = clamp(g.k * d * (1 + d * 12) - g.c * uy, 0, 160);
+        // 輪子方向（鼻輪隨方向舵轉，速度越快有效轉向越小）
+        const st = h.steer ? -(this.surf.rud - this.trim.rud) * 26 * D2R / (1 + (spd / 4) ** 2) : 0;
+        const a = R(-Math.sin(st), 0, -Math.cos(st)); a.y = 0; a.normalize();
+        const vf = ux * a.x + uz * a.z, sx = -a.z, sz = a.x, vs = ux * sx + uz * sz;
+        const Fs = -0.7 * N * Math.tanh(vs / 0.25), cr = g.skid ? 0.09 : 0.065;
+        const Ff = -cr * N * Math.tanh(vf / 0.08);
+        push(r, Fs * sx + Ff * a.x, N, Fs * sz + Ff * a.z);
+      }
+      for (const h of this.hard) {
+        const r = R(h.x, h.y, h.z), d = this.h(this.cgp.x + r.x, this.cgp.z + r.z) - (this.cgp.y + r.y);
+        if (d <= 0) continue;
+        const ux = this.vel.x + ww.y * r.z - ww.z * r.y, uy = this.vel.y + ww.z * r.x - ww.x * r.z, uz = this.vel.z + ww.x * r.y - ww.y * r.x;
+        const vh = Math.hypot(ux, uz);
+        if (uy < -2.5 || vh > h.vmax) return this.crash(h.why);
+        this.touch = true;
+        const N = clamp(900 * d - 14 * uy, 0, 80), k = -0.45 * N / Math.max(vh, 0.3);
+        push(r, k * ux, N, k * uz);
       }
     }
-    if (this.pos.y - gh > this.gearH) { this.onGround = false; return; }
 
-    const e = new Euler().setFromQuaternion(this.q, 'YXZ');
-    const vy = this.vel.y;
-    if (vy < -5.5) return this.crash('落地太重 (' + (-vy).toFixed(1) + ' m/s)');
-    if (Math.abs(e.z) > 30 * Math.PI / 180) return this.crash('落地時坡度過大');
-    if (e.x < -12 * Math.PI / 180) return this.crash('機頭朝下觸地');
-
-    if (!this.onGround && this.airTime > 3) {
-      const hs = Math.hypot(this.vel.x, this.vel.z);
-      this.event = { type: 'landing', text: vy > -1.5 ? '完美降落！' : '安全降落', score: hs, vy: -vy };
-    }
-    if (!this.onGround) this.airTime = 0;
-    this.onGround = true;
-    this.pos.y = gh + this.gearH;
-    if (this.vel.y < 0) this.vel.y = 0;
-
-    // 輪子摩擦：去除側滑，滾動阻力
-    const hd = new Vector3(-Math.sin(e.y), 0, -Math.cos(e.y));
-    const side = new Vector3(hd.z, 0, -hd.x);
-    let vf = this.vel.dot(hd), vs = this.vel.dot(side);
-    vs *= Math.exp(-12 * dt);
-    const fr = (ctrl.thr < 0.05 ? 1.2 : 0.35) * dt;
-    vf = Math.abs(vf) <= fr ? 0 : vf - Math.sign(vf) * fr;
-    this.vel.set(hd.x * vf + side.x * vs, this.vel.y, hd.z * vf + side.z * vs);
-
-    // 姿態限制：滾轉歸零、俯仰在 -3°~16°，速度不足時機頭回落
-    const qn = Math.min(1, (this.airspeed / this.spec.vref) ** 2);
-    e.z *= Math.exp(-10 * dt);
-    e.x -= (1 - qn) * 0.8 * dt * Math.sign(e.x);
-    const pmin = -3 * Math.PI / 180, pmax = 16 * Math.PI / 180;
-    if (e.x < pmin) { e.x = pmin; if (this.w.x < 0) this.w.x = 0; }
-    if (e.x > pmax) { e.x = pmax; if (this.w.x > 0) this.w.x = 0; }
-    this.w.z *= Math.exp(-10 * dt);
-    this.q.setFromEuler(e);
+    // ---- 六自由度積分（含慣性耦合）----
+    w.x += (mx - (I[2] - I[1]) * w.y * w.z) / I[0] * dt;
+    w.y += (my - (I[0] - I[2]) * w.z * w.x) / I[1] * dt;
+    w.z += (mz - (I[1] - I[0]) * w.x * w.y) / I[2] * dt;
+    w.x = clamp(w.x, -25, 25); w.y = clamp(w.y, -25, 25); w.z = clamp(w.z, -25, 25);
+    this.vel.x += fx / s.mass * dt; this.vel.y += fy / s.mass * dt; this.vel.z += fz / s.mass * dt;
+    this.cgp.addScaledVector(this.vel, dt);
+    const wl = w.length();
+    if (wl > 1e-6) this.q.multiply(_q.setFromAxisAngle(_v.copy(w).divideScalar(wl), wl * dt)).normalize();
   }
 
   crash(why) {
@@ -225,7 +474,7 @@ export class FlightModel {
     this.event = { type: 'crash', text: why };
     this.vel.set(0, 0, 0);
     this.w.set(0, 0, 0);
-    this.airspeed = 0; this.stalled = false;
+    this.airspeed = 0; this.stalled = false; this.omega = 0;
   }
 
   euler() { return new Euler().setFromQuaternion(this.q, 'YXZ'); }
