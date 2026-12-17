@@ -1,0 +1,129 @@
+// 選飛機的機庫：真正的 3D 飛機放在地上，可拖曳旋轉、左右切換，下方是每架的縮圖
+import * as THREE from 'three';
+
+const $ = id => document.getElementById(id);
+// 數值條 0~100：依 test/flight.mjs 測得的極速、滾轉率與失速特性換算
+export const INFO = {
+  trainer: { desc: '上單翼教練機，反應溫和、失速也不兇。教學和考照都用這架。', level: '入門', easy: 90, speed: 45, agile: 35 },
+  sport: { desc: '大舵面、推力比重量大，翻滾很快。手動模式下不會自己改平。', level: '進階', easy: 35, speed: 60, agile: 95 },
+  glider: { desc: '翼展長、阻力小，關掉油門還能飄很久。轉彎要提早壓。', level: '中級', easy: 65, speed: 48, agile: 18 },
+  c119: { desc: '雙發雙尾桁運輸機。又重又大，加速和減速都慢，進場要提早準備。', level: '進階', easy: 50, speed: 58, agile: 30 },
+};
+
+export function createHangar({ renderer, env, planes, build, paints, cfg, save }) {
+  const keys = Object.keys(planes), scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(30, 2, 0.05, 60);
+  scene.environment = env; scene.environmentIntensity = 0.75;
+  scene.fog = new THREE.Fog(0x3d5670, 7, 17);
+  // 傍晚停機坪：天空漸層＋水泥地
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(40, 32, 16), new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    vertexShader: 'varying vec3 p; void main(){ p = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+    fragmentShader: 'varying vec3 p; void main(){ float h = normalize(p).y; vec3 c = mix(vec3(.93,.62,.36), vec3(.36,.50,.62), smoothstep(-.02,.16,h)); c = mix(c, vec3(.05,.13,.27), smoothstep(.10,.55,h)); c = mix(vec3(.20,.24,.28), c, smoothstep(-.03,.0,h)); gl_FragColor = vec4(c, 1.); }',
+  }));
+  scene.add(sky);
+  const floorTex = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 512; const g = c.getContext('2d');
+    g.fillStyle = '#747d85'; g.fillRect(0, 0, 512, 512);
+    let s = 3; const R = () => (s = (s * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 5000; i++) { const v = 95 + R() * 60 | 0; g.fillStyle = `rgba(${v},${v + 5},${v + 10},.35)`; g.fillRect(R() * 512, R() * 512, 2 + R() * 3, 2); }
+    g.strokeStyle = 'rgba(25,32,40,.75)'; g.lineWidth = 5; g.strokeRect(0, 0, 512, 512);
+    g.strokeStyle = 'rgba(230,236,240,.22)'; g.lineWidth = 2; for (const k of [256]) { g.beginPath(); g.moveTo(k, 0); g.lineTo(k, 512); g.moveTo(0, k); g.lineTo(512, k); g.stroke(); }
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(36, 36); t.anisotropy = 8; return t;
+  })(); // 一張 = 1 m，細線切成 50 cm
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(36, 36), new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.75, metalness: 0.05 }));
+  floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+  const key = new THREE.DirectionalLight(0xffd9b0, 3.2); key.position.set(-3, 3.4, -2.4); key.castShadow = true;
+  key.shadow.mapSize.set(1024, 1024); Object.assign(key.shadow.camera, { left: -1.6, right: 1.6, top: 1.6, bottom: -1.6, near: 0.5, far: 10 }); key.shadow.bias = -0.0006; key.shadow.normalBias = 0.01;
+  const fill = new THREE.DirectionalLight(0x9cc4ff, 0.9); fill.position.set(3, 2, 2.5);
+  scene.add(key, fill);
+  // 低畫質沒有即時陰影時，用柔邊貼圖墊在機腹下
+  const sc = document.createElement('canvas'); sc.width = sc.height = 128; { const g = sc.getContext('2d'), a = g.createRadialGradient(64, 64, 4, 64, 64, 64); a.addColorStop(0, 'rgba(0,0,0,.55)'); a.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = a; g.fillRect(0, 0, 128, 128); }
+  const soft = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true, depthWrite: false })); soft.rotation.x = -Math.PI / 2; soft.position.y = 0.003; scene.add(soft);
+
+  const models = {}, thumbs = {};
+  let cur = cfg.plane, yaw = 0.7, pitch = 0.2, vel = 0, idle = 99, cb = {}, t = 0, slide = 0;
+  const get = k => {
+    if (!models[k]) { const m = build(planes[k], cfg.paint), g = new THREE.Group(); m.group.position.y = planes[k].gearH ?? 0.14; g.add(m.group); g.visible = false; scene.add(g); models[k] = { m, g }; }
+    return models[k];
+  };
+  const solo = k => { for (const n of keys) if (models[n]) models[n].g.visible = n === k; const s = planes[k]; soft.scale.set(s.span * 1.05, s.length * 1.1, 1); };
+
+  function frame(k, aspect, x0, x1, y0, y1) { // 讓翼展落在畫面 x0~x1、y0~y1 的範圍（0~1）
+    const s = planes[k], w = Math.hypot(s.span, s.length) * 0.86, tv = Math.tan(cam.fov * Math.PI / 360), th = tv * aspect;
+    const d = Math.max(w / (2 * th * (x1 - x0)), (s.length * 0.5 + 0.28) / (2 * tv * (y1 - y0)));
+    cam.position.set(Math.sin(yaw) * Math.cos(pitch) * d, Math.sin(pitch) * d + 0.16, -Math.cos(yaw) * Math.cos(pitch) * d);
+    cam.lookAt(0, s.span * 0.07, 0);
+    cam.aspect = aspect;
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    cam.setViewOffset(1000, 1000 / aspect, (0.5 - cx) * 1000 + slide * 300, (0.5 - cy) * 1000 / aspect, 1000, 1000 / aspect);
+    cam.updateProjectionMatrix();
+  }
+  function shoot(k) {
+    const c = thumbs[k] || (thumbs[k] = document.createElement('canvas')), W = 264, H = 124; c.width = W; c.height = H;
+    get(k); solo(k);
+    const keep = [yaw, pitch, slide]; yaw = 0.75; pitch = 0.24; slide = 0;
+    const pr = renderer.getPixelRatio();
+    renderer.setScissorTest(false); renderer.setViewport(0, 0, W / pr, H / pr); frame(k, W / H, 0.04, 0.96, 0.02, 0.98); renderer.render(scene, cam);
+    c.getContext('2d').drawImage(renderer.domElement, 0, renderer.domElement.height - H, W, H, 0, 0, W, H);
+    [yaw, pitch, slide] = keep;
+  }
+  const thumb = k => { if (!thumbs[k]) shoot(k); const c = document.createElement('canvas'); c.width = 264; c.height = 124; c.getContext('2d').drawImage(thumbs[k], 0, 0); return c; };
+
+  function ui() {
+    const s = planes[cur], I = INFO[cur];
+    $('hgName').textContent = s.name; $('hgDesc').textContent = I.desc;
+    $('hgSpec').innerHTML = [['難度', I.level], ['翼展', `${(s.span * 100).toFixed(0)} cm`], ['機長', `${(s.length * 100).toFixed(0)} cm`], ['重量', `${s.mass.toFixed(1)} kg`], ['巡航', `${(s.vref * 3.6).toFixed(0)} km/h`]].map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
+    $('hgBars').innerHTML = [['好上手', I.easy], ['速度', I.speed], ['靈活', I.agile]].map(([a, v]) => `<div class="hgBar">${a}<i style="--v:${v}%"></i></div>`).join('');
+    const p = $('hgPaint'); p.innerHTML = '';
+    if (s.detail === 'trainer') for (const [k, v] of Object.entries(paints)) {
+      const b = document.createElement('button'); b.className = 'swatch' + (cfg.paint === k ? ' sel' : ''); b.style.background = '#' + v.c.toString(16).padStart(6, '0'); b.textContent = v.name;
+      b.onclick = () => { cfg.paint = k; save(); scene.remove(models.trainer.g); delete models.trainer; get('trainer'); shoot('trainer'); solo(cur); strip(); ui(); };
+      p.appendChild(b);
+    }
+    [...$('hgStrip').children].forEach(b => b.classList.toggle('sel', b.dataset.k === cur));
+  }
+  function strip() {
+    const el = $('hgStrip'); el.innerHTML = '';
+    for (const k of keys) { const b = document.createElement('button'); b.dataset.k = k; b.append(thumb(k), planes[k].name); b.onclick = () => pick(k, keys.indexOf(k) - keys.indexOf(cur)); el.appendChild(b); }
+  }
+  function pick(k, dir = 1) {
+    if (k === cur) return;
+    cur = k; get(k); solo(k); slide = -Math.sign(dir || 1); yaw = 0.7; pitch = 0.2; vel = 0; idle = 99; ui();
+    const b = [...$('hgStrip').children].find(b => b.dataset.k === k), el = $('hgStrip'); if (b) el.scrollTo({ left: b.offsetLeft - el.clientWidth / 2 + b.offsetWidth / 2, behavior: 'smooth' });
+  }
+  const step = d => pick(keys[(keys.indexOf(cur) + d + keys.length) % keys.length], d);
+  $('hgPrev').onclick = () => step(-1); $('hgNext').onclick = () => step(1);
+  window.addEventListener('keydown', e => { if (api.open && e.code === 'ArrowLeft') step(-1); if (api.open && e.code === 'ArrowRight') step(1); });
+  // 拖曳旋轉
+  const root = $('hangar'); let drag = null;
+  root.addEventListener('pointerdown', e => { if (e.target.closest('button,.hgStrip')) return; drag = [e.clientX, e.clientY, e.pointerId]; root.setPointerCapture(e.pointerId); vel = 0; });
+  root.addEventListener('pointermove', e => { if (!drag || e.pointerId !== drag[2]) return; const dx = e.clientX - drag[0], dy = e.clientY - drag[1]; yaw -= dx * 0.009; vel = -dx * 0.009 * 60; pitch = Math.max(0.03, Math.min(1.35, pitch + dy * 0.006)); drag[0] = e.clientX; drag[1] = e.clientY; idle = 0; });
+  for (const n of ['pointerup', 'pointercancel']) root.addEventListener(n, () => { drag = null; });
+
+  const close = fn => { api.open = false; root.classList.remove('show'); document.body.classList.remove('inHangar'); fn && fn(); };
+  $('hgGo').onclick = () => { cfg.plane = cur; save(); close(cb.onGo); };
+  $('hgBack').onclick = () => close(cb.onBack);
+
+  const api = {
+    open: false, thumb,
+    back: () => close(cb.onBack),
+    resize() { },
+    show(o) {
+      cb = o; cur = cfg.plane; $('hgGo').textContent = o.go; slide = 0; yaw = 0.7; pitch = 0.2; idle = 99;
+      for (const k of keys) if (!thumbs[k]) shoot(k);
+      get(cur); solo(cur); strip(); ui();
+      root.classList.add('show'); document.body.classList.add('inHangar'); api.open = true;
+    },
+    render(dt) {
+      t += dt; idle += dt; slide *= Math.exp(-9 * dt);
+      if (!drag) { if (idle > 2.5) vel += (0.28 - vel) * Math.min(1, dt * 1.5); else vel *= Math.exp(-3 * dt); yaw += vel * dt; }
+      const { m } = models[cur], a = Math.sin(t * 1.1) * 0.6;
+      m.update({ ail: a, ele: Math.sin(t * 0.8) * 0.5, rud: Math.sin(t * 0.6) * 0.6 }, 1.2, dt); // 舵面緩慢動作、槳慢轉
+      const W = window.innerWidth, H = window.innerHeight, port = H > W;
+      renderer.setScissorTest(false); renderer.setViewport(0, 0, W, H);
+      port ? frame(cur, W / H, 0.05, 0.95, 0.30, 0.62) : frame(cur, W / H, 0.27, 0.77, 0.10, 0.76);
+      renderer.render(scene, cam);
+    },
+  };
+  return api;
+}

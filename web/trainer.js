@@ -14,7 +14,7 @@ export const PAINTS = {
 const mat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.38, metalness: 0.05, ...o });
 
 // 超橢圓剖面放樣：sections = [z, 寬, 高, 中心 y, 方正度 n]；theta 範圍可只做部分（色帶）
-function loft(sections, M = 32, t0 = 0, t1 = Math.PI * 2, grow = 1, caps = true) {
+export function loft(sections, M = 32, t0 = 0, t1 = Math.PI * 2, grow = 1, caps = true) {
   const pos = [], idx = [];
   const ring = (s) => {
     const [z, w, h, yc, n] = s, out = [];
@@ -69,14 +69,14 @@ function wingTip(chord, len, thick = 0.12) {
   g.computeVertexNormals();
   return g;
 }
-function plate(points, thick, m) { // 平板外形（尾翼）：points 為 [x, z]，水平放置
+export function plate(points, thick, m) { // 平板外形（尾翼）：points 為 [x, z]，水平放置
   const s = new THREE.Shape(); s.moveTo(points[0][0], points[0][1]); points.slice(1).forEach(p => s.lineTo(p[0], p[1]));
   const g = new THREE.ExtrudeGeometry(s, { depth: thick, bevelEnabled: true, bevelThickness: thick * 0.45, bevelSize: thick * 0.45, bevelSegments: 2 });
   g.rotateX(Math.PI / 2); g.translate(0, thick / 2, 0);
   g.computeVertexNormals();
   return new THREE.Mesh(g, m);
 }
-function rod(a, b, r, m) {
+export function rod(a, b, r, m) {
   const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), L = A.distanceTo(B);
   const g = new THREE.CylinderGeometry(r, r, L, 8);
   const mesh = new THREE.Mesh(g, m);
@@ -84,7 +84,7 @@ function rod(a, b, r, m) {
   mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.clone().sub(A).normalize());
   return mesh;
 }
-function textTex(text, color, w = 512, h = 128, font = 'bold') {
+export function textTex(text, color, w = 512, h = 128, font = 'bold') {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const g = c.getContext('2d');
   g.font = `${font} ${h * 0.66}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
@@ -92,13 +92,13 @@ function textTex(text, color, w = 512, h = 128, font = 'bold') {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   return t;
 }
-function decal(tex, w, h, m4) {
+export function decal(tex, w, h, m4) {
   const d = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tex, transparent: true, depthWrite: false, roughness: 0.4, polygonOffset: true, polygonOffsetFactor: -2 }));
   d.applyMatrix4(m4); return d;
 }
 
 // 用 Catmull-Rom 把剖面站位加密，機身更圓滑
-function smooth(S, per = 4) {
+export function smooth(S, per = 4) {
   const out = [];
   for (let i = 0; i < S.length - 1; i++) {
     const p0 = S[Math.max(0, i - 1)], p1 = S[i], p2 = S[i + 1], p3 = S[Math.min(S.length - 1, i + 2)];
@@ -111,7 +111,7 @@ function smooth(S, per = 4) {
   return out;
 }
 // 螺旋槳葉片：沿半徑漸縮、依螺距扭轉的橢圓翼剖面
-function bladeGeo(r0, r1, pitch) {
+export function bladeGeo(r0, r1, pitch) {
   const N = 14, M = 14, pos = [], idx = [];
   for (let i = 0; i <= N; i++) {
     const t = i / N, r = r0 + (r1 - r0) * t;

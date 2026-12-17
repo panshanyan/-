@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FlightModel, PLANES } from './physics.js';
+import { createHangar } from './hangar.js';
 import { terrainHeight } from './terrain.js';
 import { buildWorld, PILOT, SUN_DIR } from './world.js';
 import { buildPlane } from './model.js';
@@ -17,6 +18,7 @@ const DEF = { ctrl: 'stick', assistLvl: 70, assist: true, as: { route: true, sta
 let cfg;
 try { cfg = Object.assign({}, DEF, JSON.parse(localStorage.getItem('rcsim') || '{}')); } catch (e) { cfg = { ...DEF }; }
 cfg.map = Object.assign({}, DEF.map, cfg.map);
+if (!PLANES[cfg.plane]) cfg.plane = 'trainer';
 cfg.as = Object.assign({}, DEF.as, cfg.as);
 const save = () => { try { localStorage.setItem('rcsim', JSON.stringify(cfg)); } catch (e) {} };
 
@@ -435,7 +437,7 @@ function groundCam(cam, st, dt) {
   cam.fov = clamp(2 * Math.atan(4.5 / d) * 180 / Math.PI, 10, 60);
 }
 function fpvCam(cam) {
-  const off = new THREE.Vector3(0, 0.09, -fm.spec.length * 0.3).applyQuaternion(fm.q);
+  const off = new THREE.Vector3(...(fm.spec.eye || [0, 0.09, -fm.spec.length * 0.3])).applyQuaternion(fm.q);
   cam.position.copy(fm.pos).add(off);
   cam.quaternion.copy(fm.q).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.12));
   cam.fov = 95;
@@ -659,6 +661,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   let dt = Math.min(0.05, (now - last) / 1000);
   last = now;
+  if (hangar.open) { hangar.render(dt); return; }
   if (paused) { renderAll(); return; }
   readInput();
   accum += dt;
@@ -856,7 +859,23 @@ const tutor = new Tutor({
   },
 });
 
-$('mFree').onclick = startFree;
+$('mFree').onclick = () => openHangar('home');
+
+// ---------- 選飛機（機庫）----------
+const hangar = createHangar({ renderer, env: scene.environment, planes: PLANES, build: buildPlane, paints: PAINTS, cfg, save });
+function openHangar(from) {
+  show(null); $('menu').classList.remove('show');
+  hangar.show({
+    go: from === 'menu' ? '換成這架' : '開始飛行',
+    onGo: () => {
+      if (from === 'home') return startFree();
+      if (game.mode === 'free') { loadPlane(cfg.plane); }
+      buildMenu(); $('menu').classList.add('show');
+    },
+    onBack: () => { if (from === 'home') show('home'); else { buildMenu(); $('menu').classList.add('show'); } },
+  });
+}
+window.addEventListener('resize', () => hangar.open && hangar.resize());
 $('mTut').onclick = () => show('tutList');
 $('mExam').onclick = openExam;
 
@@ -1007,10 +1026,11 @@ function drawMini(dt) {
 $('tlBack').onclick = () => show('home');
 $('elBack').onclick = () => show('home');
 $('mTest').onclick = openTest;
-$('hSet').onclick = () => { show(null); $('menu').classList.add('show'); $('bGo').textContent = '完成'; $('bHome').style.display = 'none'; };
+$('hSet').onclick = () => { show(null); buildMenu(); $('menu').classList.add('show'); $('bGo').textContent = '完成'; $('bHome').style.display = 'none'; };
 window.__pause = () => { if (game.mode && !paused) $('bMenu').click(); };
 window.__back = () => {
   if ($('dlg').classList.contains('show')) return 'ok';
+  if (hangar.open) { hangar.back(); return 'ok'; }
   if ($('tutList').classList.contains('show') || $('examList').classList.contains('show')) { show('home'); return 'ok'; }
   if ($('home').classList.contains('show')) return 'exit';
   if ($('menu').classList.contains('show')) { $('bGo').click(); return 'ok'; }
@@ -1021,14 +1041,9 @@ window.__back = () => {
 let paused = true;
 function buildMenu() {
   const ps = $('planeSel'); ps.innerHTML = '';
-  const desc = { trainer: '1220 mm 上單翼、約 1.1 kg、穩定好飛，新手首選', sport: '高舵量、推重比 >1，可做 3D 懸停與特技', glider: '長翼展、超省力，關油門也能滑翔很久' };
-  for (const k of Object.keys(PLANES)) {
-    const b = document.createElement('button');
-    b.className = 'opt' + (cfg.plane === k ? ' sel' : '');
-    b.innerHTML = `<b>${PLANES[k].name}</b><span>${desc[k]}</span>`;
-    b.onclick = () => { cfg.plane = k; save(); buildMenu(); if (game.mode !== 'tut') { loadPlane(k); } };
-    ps.appendChild(b);
-  }
+  const pb = document.createElement('button'); pb.className = 'planeBtn';
+  const pn = document.createElement('div'); pn.innerHTML = `<b>${PLANES[cfg.plane].name}</b><span>${game.mode === 'tut' || game.mode === 'exam' ? '教學與考照固定使用練習機，這裡的選擇用於自由模式' : '點這裡進機庫換飛機、換塗裝'}</span>`;
+  pb.append(hangar.thumb(cfg.plane), pn); pb.onclick = () => openHangar('menu'); ps.appendChild(pb);
   const opts = (id, list, key, cb) => {
     const el = $(id); el.innerHTML = '';
     list.forEach(([v, t, d]) => {
@@ -1055,15 +1070,6 @@ function buildMenu() {
   opts('camSel', [[1, '地面目視', '站在跑道邊看飛機，最像真實飛 RC'], [0, '第三人稱', '鏡頭跟在飛機後方'], [2, '第一人稱', '從機頭看出去（FPV）']], 'cam', () => setCam(cfg.cam));
   opts('pipSel', [[1, '第三人稱', '水平朝操作者前方、角度固定，飛機占滿小窗'], [2, '第一人稱', '小窗顯示機頭畫面'], [0, '關閉', '只看地面視角']], 'pip', () => setCam(cfg.cam));
   $('pipRow').style.opacity = cfg.cam === 1 ? 1 : 0.45;
-  const pt = $('paintSel'); pt.innerHTML = '';
-  for (const [k, v] of Object.entries(PAINTS)) {
-    const b = document.createElement('button');
-    b.className = 'swatch' + (cfg.paint === k ? ' sel' : '');
-    b.style.background = '#' + v.c.toString(16).padStart(6, '0');
-    b.textContent = v.name;
-    b.onclick = () => { cfg.paint = k; save(); buildMenu(); if (fm && fm.spec.detail === 'trainer') { const p = fm.pos.clone(), q = fm.q.clone(); scene.remove(mdl.group); mdl = buildPlane(fm.spec, cfg.paint); scene.add(mdl.group); mdl.group.position.copy(p); mdl.group.quaternion.copy(q); } };
-    pt.appendChild(b);
-  }
   for (const b of $('modeSel').children) {
     b.classList.toggle('sel', +b.dataset.mode === cfg.mode);
     b.onclick = () => { cfg.mode = +b.dataset.mode; save(); buildMenu(); layoutSticks(); setThrottleStick(input.thr); buildButtons(); };
@@ -1133,7 +1139,7 @@ $('bGo').onclick = () => {
   if (!game.mode) { show('home'); return; }
   resume();
 };
-$('bMenu').onclick = () => { pause(); $('menu').classList.add('show'); $('bGo').textContent = '繼續飛行'; $('bHome').style.display = ''; };
+$('bMenu').onclick = () => { pause(); buildMenu(); $('menu').classList.add('show'); $('bGo').textContent = '繼續飛行'; $('bHome').style.display = ''; };
 $('bHome').onclick = goHome;
 $('bReset').onclick = () => game.mode === 'tut' ? startLesson(game.lesson) : game.mode === 'exam' ? (game.single !== null && startExam(game.single)) : resetPlane(false);
 $('bAir').onclick = () => resetPlane(true);
