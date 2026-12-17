@@ -5,7 +5,9 @@ const C = o => ({ thr: 0, ail: 0, ele: 0, rud: 0, stab: false, rate: 1, ...o });
 const air = (k, V, y = 100) => { const m = new FlightModel(PLANES[k], flat); m.reset(0, 0, 0); m.pos.y = y; m.onGround = false; m.airTime = 5; m.q.setFromAxisAngle({ x: 1, y: 0, z: 0 }, m.trim.pitch); m.vel.set(0, 0, -(V ?? m.spec.vref)); m.omega = 600; return m; };
 const run = (m, T, f) => { for (let i = 0; i < T / dt && !m.crashed; i++) { m.step(dt, C(f(i * dt, m))); } return m; };
 const f1 = x => x.toFixed(1);
+const only = process.argv.slice(2);
 for (const k of Object.keys(PLANES)) {
+  if (only.length && !only.includes(k)) continue;
   let m = air(k); const t = m.trim;
   console.log(`\n== ${PLANES[k].name}  配平殘差 ${m.trimErr.toExponential(1)}  平飛 ${m.spec.vref} m/s：油門 ${(t.thr * 100).toFixed(0)}%、俯仰 ${f1(t.pitch * D)}°、升降 ${t.ele.toFixed(2)}、副翼 ${t.ail.toFixed(2)}、方向 ${t.rud.toFixed(2)}`);
   { const h = new FlightModel(PLANES[k], flat); h.vel.set(0, 0, 0); h.air = [0, 0, 0]; h.aero(0, 1, true); console.log(`靜推力 ${f1(h.thrust)} N（推重比 ${(h.thrust / h.spec.mass / 9.81).toFixed(2)}）、${(h.omega * 9.549).toFixed(0)} rpm、${f1(h.amps)} A`); }

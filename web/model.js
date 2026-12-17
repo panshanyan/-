@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { buildTrainer } from './trainer.js';
 import { buildC119 } from './c119.js';
+import { buildScale } from './scale.js';
 
 const paint = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.32, metalness: 0.08, ...o });
 
@@ -59,6 +60,7 @@ function textTex(text, color, w = 512, h = 96) {
 export function buildPlane(spec, paintKey) {
   if (spec.detail === 'trainer') return buildTrainer(paintKey);
   if (spec.detail === 'c119') return buildC119();
+  if (spec.detail === 'scale') return buildScale(spec);
   const g = new THREE.Group();
   const main = paint(spec.color), acc = paint(spec.accent), dark = new THREE.MeshStandardMaterial({ color: 0x1b1b1b, roughness: 0.6 });
   const chrome = new THREE.MeshStandardMaterial({ color: 0xdddddd, roughness: 0.15, metalness: 1 });

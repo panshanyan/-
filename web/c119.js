@@ -7,7 +7,7 @@ const BX = 0.264;                       // 發動機／尾桁中心距機身
 const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
 
 // 翼型片段：沿翼站放樣，只取弦向 u0~u1（把舵面切開用）；站位 = [x, y, 前緣 z, 弦長, 厚度比]
-function foil(st, u0, u1) {
+export function foil(st, u0, u1) {
   const N = 16, pos = [], idx = [], ring = [];
   const prof = [];
   for (let i = 0; i <= N; i++) prof.push([u0 + (u1 - u0) * (1 - Math.cos(Math.PI * i / N)) / 2, 1]);
@@ -28,8 +28,8 @@ function foil(st, u0, u1) {
   g.computeVertexNormals();
   return g;
 }
-const lerpSt = (st, x) => { let i = 0; while (i < st.length - 2 && x > st[i + 1][0]) i++; const a = st[i], b = st[i + 1], t = (x - a[0]) / (b[0] - a[0]); return a.map((v, k) => v + (b[k] - v) * t); };
-const cut = (st, x0, x1) => [lerpSt(st, x0), ...st.filter(s => s[0] > x0 + 1e-6 && s[0] < x1 - 1e-6), lerpSt(st, x1)];
+export const lerpSt = (st, x) => { let i = 0; while (i < st.length - 2 && x > st[i + 1][0]) i++; const a = st[i], b = st[i + 1], t = (x - a[0]) / (b[0] - a[0]); return a.map((v, k) => v + (b[k] - v) * t); };
+export const cut = (st, x0, x1) => [lerpSt(st, x0), ...st.filter(s => s[0] > x0 + 1e-6 && s[0] < x1 - 1e-6), lerpSt(st, x1)];
 
 // 可動舵面：把幾何搬到鉸鏈座標，轉動時繞鉸鏈線
 function hinged(st, hingeU, mat) {

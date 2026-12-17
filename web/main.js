@@ -75,7 +75,7 @@ function resetPlane(air, o = {}) {
     fm.pos.set(o.x ?? 0, o.y ?? 45, o.z ?? 60);
     fm.vel.set(0, 0, -1).applyQuaternion(fm.q).multiplyScalar(fm.spec.vref * 1.05);
     fm.q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), fm.trim.pitch)); // 以配平姿態開始
-    fm.omega = 600;
+    fm.omega = fm.spec.edf ? 900 : 600; if (fm.spec.retract) fm.gearK = 0;
     fm.onGround = false;
     fm.airTime = 5;
     setThrottleStick((o.thr ?? 0.5) >= 0.5 ? fm.trim.thr : o.thr); // 平飛油門用配平值
@@ -414,11 +414,11 @@ function chaseCam(cam, st, dt) {
   if (hz.lengthSq() < 0.01) hz.set(0, 0, -1);
   hz.normalize();
   const pip = cam === pipCam;
-  const dist = pip ? fm.spec.span * visScale() * 1.15 : (3.2 + fm.spec.span) * visScale();
+  const dist = pip ? fm.spec.span * visScale() * 1.15 : (2.4 + 1.4 * Math.max(fm.spec.span, fm.spec.length * 0.8)) * visScale();
   const target = p.clone().addScaledVector(st.fwd, -dist * 0.75).addScaledVector(hz, -dist * 0.35);
   target.y += pip ? dist * 0.28 : 1.0 + fm.spec.span * 0.3;
   if (!st.init || pip) st.pos.copy(target); // 小窗：緊貼機尾，不延遲
-  else st.pos.lerp(target, 1 - Math.exp(-6 * dt));
+  else st.pos.addScaledVector(fm.vel, dt * 0.8).lerp(target, 1 - Math.exp(-6 * dt)); // 補償速度造成的落後，快的飛機才不會越拉越遠
   const gh = terrainHeight(st.pos.x, st.pos.z) + 0.5;
   if (st.pos.y < gh) st.pos.y = gh;
   cam.position.copy(st.pos);
@@ -644,7 +644,7 @@ function updateHud(dt) {
 }
 
 // ---------- 主迴圈 ----------
-const lastVel = new THREE.Vector3(), surfView = { ail: 0, ele: 0, rud: 0 };
+const lastVel = new THREE.Vector3(), surfView = { ail: 0, ele: 0, rud: 0, gear: 1, sweep: 0 };
 let last = performance.now(), crashTimer = 0, accum = 0;
 const STEP = 1 / 120;
 const tmp = new THREE.Vector3();
@@ -699,7 +699,7 @@ function frame(now) {
   mdl.group.position.copy(fm.pos).add(tmp.set(0, (vs - 1) * fm.gearH, 0).applyQuaternion(fm.q));
   mdl.group.quaternion.copy(fm.q);
   // 舵面與螺旋槳顯示真實狀態（含伺服機延遲、自穩修正），不是搖桿位置
-  surfView.ail = fm.surf.ail - fm.trim.ail; surfView.ele = fm.surf.ele - fm.trim.ele; surfView.rud = fm.surf.rud - fm.trim.rud;
+  surfView.ail = fm.surf.ail - fm.trim.ail; surfView.ele = fm.surf.ele - fm.trim.ele; surfView.rud = fm.surf.rud - fm.trim.rud; surfView.gear = fm.gearK; surfView.sweep = fm.sweep;
   mdl.update(surfView, fm.crashed ? 0 : fm.omega, dt);
 
   // 地面陰影
