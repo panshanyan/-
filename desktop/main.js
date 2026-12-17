@@ -1,8 +1,10 @@
 // Windows 外殼：載入與手機版相同的遊戲
-const { app, BrowserWindow, Menu, shell, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, Menu, shell, powerSaveBlocker, protocol, session } = require('electron');
 const path = require('path'), fs = require('fs');
 app.commandLine.appendSwitch('force_high_performance_gpu');      // 雙顯卡筆電用獨立顯卡
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+app.setPath('userData', path.join(app.getPath('appData'), 'RCFlightSim')); // 固定資料夾：安裝版與免安裝版共用設定
+protocol.registerSchemesAsPrivileged([{ scheme: 'rcsim', privileges: { standard: true, secure: true } }]); // 固定來源，設定不受安裝路徑影響
 const test = process.env.RCSIM_TEST;                              // 自動測試：結果與截圖輸出到此資料夾
 if (test) app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 if (!test && !app.requestSingleInstanceLock()) app.quit();
@@ -11,15 +13,18 @@ let win;
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
+  const html = fs.readFileSync(path.join(__dirname, 'game', 'index.html'));
+  protocol.handle('rcsim', () => new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } }));
   win = new BrowserWindow({
     width: 1366, height: 768, minWidth: 900, minHeight: 480, backgroundColor: '#05080c', title: 'RC 飛行模擬', show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   win.once('ready-to-show', () => { win.maximize(); win.show(); });
-  win.loadFile(path.join(__dirname, 'game', 'index.html'));
+  win.loadURL('rcsim://game/');
+  win.on('close', () => session.defaultSession.flushStorageData());
   win.on('blur', () => { if (!test) win.webContents.executeJavaScript('window.__pause&&__pause()').catch(() => {}); });
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
-  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file:')) e.preventDefault(); });
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('rcsim:')) e.preventDefault(); });
   win.webContents.on('before-input-event', (e, k) => {
     if (k.type !== 'keyDown') return;
     if (k.key === 'F11') { win.setFullScreen(!win.isFullScreen()); e.preventDefault(); }
@@ -42,5 +47,5 @@ async function runTest() {
   const r = await js('(()=>{const f=__dbg.fm;return{plane:f.spec.name,kmh:f.airspeed*3.6,alt:f.pos.y,bank:f.euler().z*57.3,thr:__dbg.input.thr,ail:__dbg.input.ail,crash:f.crashInfo,w:innerWidth,h:innerHeight,pc:document.body.classList.contains("pc"),gl:__dbg.renderer.getContext().getParameter(7938)}})()');
   await shot('fly.png'); key('Right', 0); key('Escape', 1); key('Escape', 0); await wait(1500); r.menu = await js('document.getElementById("menu").classList.contains("show")');
   await js('document.getElementById("kbHelp").scrollIntoView({block:"center"})'); await wait(500); await shot('menu.png');
-  fs.writeFileSync(path.join(test, 'result.json'), JSON.stringify({ saved, errs, ...r }, null, 1)); app.quit();
+  fs.writeFileSync(path.join(test, 'result.json'), JSON.stringify({ saved, data: app.getPath('userData'), errs, ...r }, null, 1)); session.defaultSession.flushStorageData(); await wait(1000); app.quit();
 }
