@@ -709,7 +709,7 @@ function frame(now) {
   // 陰影相機跟著飛機
   world.sun.target.position.copy(fm.pos);
   world.sun.position.copy(fm.pos).addScaledVector(SUN_DIR, 300);
-  blob.position.set(fm.pos.x, gh + 0.05, fm.pos.z);
+  blob.position.set(fm.pos.x, gh + 0.006, fm.pos.z);
   const sc = fm.spec.span * 0.45 * (1 + hAbove * 0.02);
   blob.scale.set(sc, sc * 0.7, 1);
   blob.rotation.z = -fm.euler().y;

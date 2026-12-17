@@ -104,7 +104,6 @@ export function buildScale(spec) {
     if (!mov) { add(tag(foil(st, 0, 1), M), body, q); continue; }
     const a = h * 0.1, b = h * 0.86; put(0, a, 0, 1); put(a, b, 0, 0.7); put(b, h, 0, 1); rud.push([hinge(cut(st, a, b), 0.7, q), s]);
     const m = lerpSt(st, h * 0.62), tx = decal(textTex(d.cat === 'prop' ? 'YN' : 'ynfly', d.col.metal ? '#20262c' : '#e9edf0', 256, 96), m[3] * 0.5, m[3] * 0.19, I);
-    tx.material.side = THREE.DoubleSide;
     for (const o of [1, -1]) { const e = new THREE.Mesh(tx.geometry, tx.material); e.matrixAutoUpdate = false; e.matrix.makeBasis(new THREE.Vector3(0, 0, o * s), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, o, 0)).setPosition(m[0], o * (m[3] * m[4] * 0.5 + 0.0014), m[2] + m[3] * 0.40); q.add(e); }
   }
 

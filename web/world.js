@@ -349,6 +349,14 @@ export function buildWorld(scene, renderer, quality, site = 'zhutian') {
     scene.add(s);
   }
 
+  // 鋪面貼地：原本為了避免閃爍把跑道墊高 4 cm，但物理地面是 0，小輪子會陷進跑道。
+  // 改成只差幾公釐，並把下層往深處推（上層不動，所以不會蓋住輪子）
+  scene.traverse(o => {
+    if (!o.isMesh || Math.abs(o.rotation.x + Math.PI / 2) > 1e-3 || !(o.position.y > 0 && o.position.y <= 0.06)) return;
+    const lv = (0.06 - o.position.y) / 0.005; o.position.y *= 0.08;
+    for (const m of [].concat(o.material)) { m.polygonOffset = true; m.polygonOffsetFactor = lv * 0.2; m.polygonOffsetUnits = lv; }
+  });
+  terrain.material.polygonOffset = true; terrain.material.polygonOffsetFactor = 2; terrain.material.polygonOffsetUnits = 12;
   return { trees, sock, sun };
 }
 
