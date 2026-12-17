@@ -4,6 +4,7 @@ import * as THREE from 'three';
 const $ = id => document.getElementById(id);
 // 極速（m/s）取自 test/flight.mjs 的測試結果；其餘為主觀評分
 import { DESIGNS } from './designs.js';
+import { HIFI } from './hifi.js';
 const VMAX = {trainer: 20.3, sport: 24.3, glider: 22, c119: 24.3, f16: 37.5, f18: 39.1, f14: 38.7, f22: 39.7, j20: 40.8, j10: 37.8, f104: 39.8, f5e: 36, f4u: 24.6, p51: 26.1, c130: 24.3};
 export const CATS = [['all', '全部'], ['basic', '基本'], ['prop', '螺旋槳戰機'], ['jet', '噴射機'], ['cargo', '運輸機']];
 export const INFO = {
@@ -79,7 +80,7 @@ export function createHangar({ renderer, env, planes, build, paints, cfg, save }
 
   function ui() {
     const s = planes[cur], I = INFO[cur];
-    $('hgName').textContent = s.name; $('hgDesc').textContent = I.desc;
+    $('hgName').textContent = s.name; $('hgDesc').textContent = I.desc; $('hgCredit').textContent = HIFI[cur] ? HIFI[cur].credit : '';
     $('hgSpec').innerHTML = [['難度', level(I.easy)], ['翼展', `${(s.span * 100).toFixed(0)} cm`], ['機長', `${(s.length * 100).toFixed(0)} cm`], ['重量', `${s.mass.toFixed(1)} kg`], ['巡航', `${(s.vref * 3.6).toFixed(0)} km/h`], ['極速', `${(VMAX[cur] * 3.6).toFixed(0)} km/h`]].map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
     $('hgBars').innerHTML = [['好上手', I.easy], ['速度', VMAX[cur] / 42 * 100], ['靈活', I.agile]].map(([a, v]) => `<div class="hgBar">${a}<i style="--v:${v}%"></i></div>`).join('');
     const p = $('hgPaint'); p.innerHTML = '';
@@ -106,6 +107,8 @@ export function createHangar({ renderer, env, planes, build, paints, cfg, save }
     const old = cur; cur = k; get(k); solo(k); for (const n of Object.keys(models)) if (n !== cur && n !== old) drop(n); slide = -Math.sign(dir || 1); yaw = 0.7; pitch = 0.2; vel = 0; idle = 99; ui();
     const b = [...$('hgStrip').children].find(b => b.dataset.k === k), el = $('hgStrip'); if (b) el.scrollTo({ left: b.offsetLeft - el.clientWidth / 2 + b.offsetWidth / 2, behavior: 'smooth' });
   }
+  // 高擬真模型背景載好後，重拍它的縮圖
+  window.addEventListener('hifi-ready', e => { const k = e.detail; if (!thumbs[k]) return; delete thumbs[k]; const c = $('hgStrip').querySelector(`[data-k=${k}] canvas`); if (c) queue.push([k, c]); });
   const step = d => { const L = list(), i = L.indexOf(cur); pick(L[(i + d + L.length) % L.length], d); };
   $('hgPrev').onclick = () => step(-1); $('hgNext').onclick = () => step(1);
   window.addEventListener('keydown', e => { if (api.open && e.code === 'ArrowLeft') step(-1); if (api.open && e.code === 'ArrowRight') step(1); });

@@ -69,6 +69,7 @@ export function buildScale(spec) {
   // 透明座艙罩：看得到裡面的座椅與飛行員；匿蹤機是金色鍍膜
   const clear = new THREE.MeshPhysicalMaterial({ color: d.gold ? 0xb08a3c : 0xbfd8e8, metalness: d.gold ? .35 : 0, roughness: .03, transparent: true, opacity: d.gold ? .42 : .22, envMapIntensity: 2.4, clearcoat: 1, depthWrite: false });
   const add = (geo, m, p = g) => { const o = new THREE.Mesh(geo, m); p.add(o); return o; };
+  const ck = new THREE.Group(); g.add(ck); // 座艙內部（高擬真模型也借用）
   // 寫入機身座標，讓迷彩在各零件間連續
   const tag = (geo, M = I) => {
     const p = geo.attributes.position, n = geo.attributes.normal, a = new Float32Array(p.count * 3), b = new Float32Array(p.count * 3), v = new THREE.Vector3(), N = new THREE.Matrix3().getNormalMatrix(M);
@@ -108,6 +109,7 @@ export function buildScale(spec) {
 
   // ---- 座艙：開口、儀表板、抬頭顯示器、彈射椅、飛行員 ----
   function cockpit(C) {
+    const addC = (geo, m) => add(geo, m, ck);
     const top = z => { const a = at(z); return a[3] + a[2] / 2; }, cap = z => { let i = 0; while (i < C.length - 2 && C[i + 1][0] < z) i++; return C[i]; };
     const z0 = C[0][0], z1 = C.at(-1)[0], L = z1 - z0, m = k;
     const tub = std(0x1b1e21, { roughness: .85 }), seatM = std(0x2b2f2a, { roughness: .8 }), suit = std(d.cat === 'prop' ? 0x6b5a3e : 0x5b6347, { roughness: .9 }), helm = std(d.cat === 'prop' ? 0x4a3a2a : 0xd9dcdc, { roughness: .45 });
@@ -117,21 +119,21 @@ export function buildScale(spec) {
     const seats = d.seats || [d.canopy[0][0] + (d.canopy.at(-1)[0] - d.canopy[0][0]) * .55];
     // 儀表板遮罩與抬頭顯示器
     { const zp = Math.max(Z(seats[0]) - .8 * m, z0 + L * .3), a = cap(zp), y = top(zp), w = a[1] * .62, hc = Math.max(.002, Math.min(.26 * m, (a[3] + a[2] / 2 - y) * .6));
-      const b = add(new THREE.BoxGeometry(w, hc, .25 * m), std(0x2a2e32, { roughness: .9 })); b.position.set(0, y + hc / 2, zp);
+      const b = addC(new THREE.BoxGeometry(w, hc, .25 * m), std(0x2a2e32, { roughness: .9 })); b.position.set(0, y + hc / 2, zp);
       const scr = document.createElement('canvas'); scr.width = 128; scr.height = 32; const x = scr.getContext('2d'); x.fillStyle = '#111'; x.fillRect(0, 0, 128, 32);
       for (const [px, c] of [[8, '#3c8'], [50, '#2a7'], [92, '#6ad']]) { x.fillStyle = c; x.fillRect(px, 6, 28, 20); }
-      const t = new THREE.CanvasTexture(scr); const p = add(new THREE.PlaneGeometry(w * .9, hc * .8), new THREE.MeshBasicMaterial({ map: t })); p.position.set(0, y + hc * .45, zp + .126 * m);
-      if (d.cat === 'jet') { const h = add(new THREE.PlaneGeometry(w * .45, .2 * m), new THREE.MeshPhysicalMaterial({ color: 0x9fffbf, transparent: true, opacity: .25, roughness: .05, depthWrite: false, side: THREE.DoubleSide })); h.position.set(0, y + hc + .09 * m, zp + .05 * m); h.rotation.x = -.35; } }
+      const t = new THREE.CanvasTexture(scr); const p = addC(new THREE.PlaneGeometry(w * .9, hc * .8), new THREE.MeshBasicMaterial({ map: t })); p.position.set(0, y + hc * .45, zp + .126 * m);
+      if (d.cat === 'jet') { const h = addC(new THREE.PlaneGeometry(w * .45, .2 * m), new THREE.MeshPhysicalMaterial({ color: 0x9fffbf, transparent: true, opacity: .25, roughness: .05, depthWrite: false, side: THREE.DoubleSide })); h.position.set(0, y + hc + .09 * m, zp + .05 * m); h.rotation.x = -.35; } }
     for (const zs of seats) {
       const z = Z(zs), a = cap(z), y = top(z), ceil = a[3] + a[2] / 2 - .002;
       const hr = .145 * m, hy = Math.min(y + .32 * m, ceil - hr - .01 * m);
-      const back = add(new THREE.BoxGeometry(.5 * m, (hy - y) + .5 * m, .16 * m), seatM); back.position.set(0, y + (hy - y + .5 * m) / 2 - .4 * m, z + .28 * m); back.rotation.x = -.18;
-      const hd = add(new THREE.BoxGeometry(.34 * m, .3 * m, .14 * m), seatM); hd.position.set(0, Math.min(hy + .05 * m, ceil - .15 * m), z + .36 * m);
-      if (d.cat === 'jet') for (const sx of [-1, 1]) { const st = add(new THREE.BoxGeometry(.04 * m, .1 * m, .03 * m), std(0xf1c40f)); st.position.set(sx * .1 * m, hd.position.y + .1 * m, z + .3 * m); }
-      const body = add(new THREE.BoxGeometry(.46 * m, .5 * m, .3 * m), suit); body.position.set(0, hy - .3 * m, z + .08 * m); body.rotation.x = -.18;
-      const h = add(new THREE.SphereGeometry(hr, 18, 14), helm); h.position.set(0, hy, z);
-      const v = add(new THREE.SphereGeometry(hr * 1.02, 18, 10, -Math.PI * .45, Math.PI * .9, Math.PI * .28, Math.PI * .32), std(d.cat === 'prop' ? 0x2a2a2a : 0x1a2430, { roughness: .1, metalness: .8 })); v.position.copy(h.position); v.rotation.y = Math.PI;
-      if (d.cat === 'jet') { const mk = add(new THREE.BoxGeometry(.11 * m, .1 * m, .1 * m), std(0x3d4246)); mk.position.set(0, hy - .12 * m, z - .12 * m); }
+      const back = addC(new THREE.BoxGeometry(.5 * m, (hy - y) + .5 * m, .16 * m), seatM); back.position.set(0, y + (hy - y + .5 * m) / 2 - .4 * m, z + .28 * m); back.rotation.x = -.18;
+      const hd = addC(new THREE.BoxGeometry(.34 * m, .3 * m, .14 * m), seatM); hd.position.set(0, Math.min(hy + .05 * m, ceil - .15 * m), z + .36 * m);
+      if (d.cat === 'jet') for (const sx of [-1, 1]) { const st = addC(new THREE.BoxGeometry(.04 * m, .1 * m, .03 * m), std(0xf1c40f)); st.position.set(sx * .1 * m, hd.position.y + .1 * m, z + .3 * m); }
+      const body = addC(new THREE.BoxGeometry(.46 * m, .5 * m, .3 * m), suit); body.position.set(0, hy - .3 * m, z + .08 * m); body.rotation.x = -.18;
+      const h = addC(new THREE.SphereGeometry(hr, 18, 14), helm); h.position.set(0, hy, z);
+      const v = addC(new THREE.SphereGeometry(hr * 1.02, 18, 10, -Math.PI * .45, Math.PI * .9, Math.PI * .28, Math.PI * .32), std(d.cat === 'prop' ? 0x2a2a2a : 0x1a2430, { roughness: .1, metalness: .8 })); v.position.copy(h.position); v.rotation.y = Math.PI;
+      if (d.cat === 'jet') { const mk = addC(new THREE.BoxGeometry(.11 * m, .1 * m, .1 * m), std(0x3d4246)); mk.position.set(0, hy - .12 * m, z - .12 * m); }
     }
   }
 
@@ -261,7 +263,7 @@ export function buildScale(spec) {
   g.traverse(o => { if (o.isMesh && !o.material.transparent) { o.castShadow = true; o.receiveShadow = true; } });
   const D = Math.PI / 180;
   return {
-    group: g,
+    group: g, cockpit: ck,
     update(c, rpm, dt) {
       for (const [r, s] of ail) r.rotation.x = (-s * c.ail * d.ailMax - (d.elevon || 0) * c.ele) * D;
       for (const [r, q, s] of elv) r.rotation.x = q > 0 ? (-c.ele * d.tailMax - s * c.ail * (d.taileron || 0)) * D : c.ele * d.canardMax * D;
