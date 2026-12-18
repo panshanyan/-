@@ -9,6 +9,8 @@ import f18 from './models/f18.glb';
 import f14 from './models/f14.glb';
 import f5e from './models/f5e.glb';
 import f4u from './models/f4u.glb';
+import f104 from './models/f104.glb';
+import { LIVERY } from './livery.js';
 
 const NOGEAR = /door|bay|flap|well|indexer|seal|hose/i;
 export const HIFI = {
@@ -23,6 +25,9 @@ export const HIFI = {
     ail: /^[LR]Aileron$/, stab: /^[LR]HStab$/, rud: /^Rudder$/, ailMax: 22, stabMax: 20, tailMax: 0, rudMax: 30 },
   f4u: { data: f4u, credit: '機模：FlightGear F4U（GPL v2）', hide: /^(pdisk|transparent)$/, gear: /^(gearleg.*|gearp\d[LR]|gearsc.*|gearcylinder[LR]|wheel1?[LR]|tailgear\d|tailwheel1?)$/,
     ail: /^aileron\.?[LR]$/, elev: /^elevator[LR]$/, rud: /^rudder$/, prop: /^prop$/, ailMax: 20, stabMax: 24, rudMax: 28, pilot: 1 },
+  f104: { data: f104, credit: '機模：FlightGear F-104S（Megaf，GPL v2），塗裝為台灣空軍風格', hide: /^$/, livery: 1,
+    gear: /^(Torus|front_wheel.*|fork_bracket|front_fork.*|rear_wheel_cart.*|wheel_rim.*|Cube03[0-4]|Cylinder04[56]|BezierCurve003|Object|rear_landing_gear_light.*)$/,
+    ail: /^aileron[LR]$/, stab: /^stabilizer[LR]$/, rud: /^rudder$/, ailMax: 20, stabMax: 18, tailMax: 0, rudMax: 25 },
 };
 
 const cache = {}, D = Math.PI / 180;
@@ -50,6 +55,7 @@ export function buildHifi(spec, fallback) {
       o.material = mat; o.castShadow = o.receiveShadow = !mat.transparent;
       if (mat.transparent) o.renderOrder = 2;
     });
+    if (H.livery) LIVERY[spec.key](m);   // 沒有貼圖的模型自己上塗裝
     // 機頭朝 -Z、左翼朝 -X；機頭對齊 Z(0)、輪子踩在 -gearH
     m.rotation.y = -Math.PI / 2; m.scale.setScalar(k); m.updateMatrixWorld(true);
     const hide = []; m.traverse(o => { if (H.hide.test(o.name || '')) hide.push(o); }); for (const o of hide) o.removeFromParent();

@@ -9,3 +9,4 @@
 | f14.glb | https://github.com/Zaretto/f-14b | Alexis Bory、Richard Harrison | 倉庫未載明，FlightGear 機模慣例為 GPL v2 |
 | f5e.glb | https://github.com/flightgearbrasil/F-5E | FlightGear Brasil（Prestes Hangar） | CC BY-NC-SA 3.0（licenses/F-5E-LICENCE.txt），不可商用 |
 | f4u.glb | https://github.com/mastermwf/flightgear-F4U | mastermwf | GPL v2 |
+| F-104S | [Megaf/F-104](https://github.com/Megaf/F-104) | GPL v2 | 原檔 109 萬面，用 `tools/slim_f104.py` 簡化到約 6 萬面；原檔沒有塗裝，台灣空軍風格塗裝由 `web/livery.js` 產生 |
