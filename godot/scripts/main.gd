@@ -78,6 +78,7 @@ func _ready() -> void:
 	_apply_quality()
 	_build_guides()
 	_build_ui()
+	_apply_quality()
 	tutor = Lessons.Tutor.new({"step": _tut_step, "hint": func(t): ui.tutH.text = t, "good": _tut_good, "complete": _tut_complete, "fail": _tut_fail})
 	examiner = Exam.Examiner.new({"setup": _ex_setup, "phase": _ex_phase, "hint": func(t): ui.tutH.text = t, "toast": func(a, b): toast(a, b, 3),
 		"itemDone": _ex_item_done, "report": _ex_report})
@@ -122,7 +123,13 @@ func _apply_quality() -> void:
 	var hi: bool = cfg.qual > 0
 	get_viewport().msaa_3d = Viewport.MSAA_4X if hi else Viewport.MSAA_DISABLED
 	get_viewport().scaling_3d_scale = 1.0 if hi else 0.8
+	get_viewport().mesh_lod_threshold = 0.5 if hi else 2.0              # 高畫質：遠一點才換簡化模型
+	get_viewport().anisotropic_filtering_level = Viewport.ANISOTROPY_16X if hi else Viewport.ANISOTROPY_4X
+	RenderingServer.directional_shadow_atlas_set_size(4096 if hi else 2048, true)
 	world.sun.shadow_enabled = hi
+	if pip_vp:
+		pip_vp.mesh_lod_threshold = 1.0 if hi else 2.0
+		pip_vp.msaa_3d = Viewport.MSAA_4X if hi else Viewport.MSAA_2X
 
 # ================= 飛機 =================
 func load_plane(key: String) -> void:
@@ -669,7 +676,7 @@ func _pill(parent: Node, small: String, unit: String) -> Label:
 func _build_fly() -> void:
 	var fly := Control.new(); K.full(fly); fly.mouse_filter = Control.MOUSE_FILTER_IGNORE; root.add_child(fly); ui.fly = fly
 	# 小窗
-	pip_vp = SubViewport.new(); pip_vp.world_3d = get_viewport().world_3d; pip_vp.msaa_3d = Viewport.MSAA_2X
+	pip_vp = SubViewport.new(); pip_vp.world_3d = get_viewport().world_3d; pip_vp.msaa_3d = Viewport.MSAA_2X; pip_vp.anisotropic_filtering_level = Viewport.ANISOTROPY_8X
 	pip_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED; add_child(pip_vp)
 	pip_cam = Camera3D.new(); pip_cam.near = 0.05; pip_cam.far = 9000; pip_cam.fov = 62; pip_vp.add_child(pip_cam)
 	pip_cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
@@ -1739,6 +1746,11 @@ func _autotest(dir: String) -> void:
 			await get_tree().create_timer(2.0).timeout
 			print("  ", p.key, " 空速 %d km/h 高 %d %s" % [roundi(fm.airspeed * 3.6), roundi(fm.pos.y), fm.crash_info])
 			go_home()
+		get_tree().quit(); return
+	if OS.get_environment("RCGD_HANGAR") != "":
+		for k in ["f104", "trainer"]:
+			cfg.plane = k; open_hangar("home"); await get_tree().create_timer(2.0).timeout; await _shot(dir, "h_" + k); hangar.back()
+		start_free(); await get_tree().create_timer(1.5).timeout; await _shot(dir, "h_fly")
 		get_tree().quit(); return
 	if OS.get_environment("RCGD_QUICK") != "":
 		start_free(); await get_tree().create_timer(1.0).timeout; await _shot(dir, "q_ground")

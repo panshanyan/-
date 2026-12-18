@@ -37,14 +37,18 @@ func build(a) -> void:
 	app = a
 	K.full(self); mouse_filter = Control.MOUSE_FILTER_IGNORE; visible = false
 	# 3D：獨立的小世界
-	var svc := SubViewportContainer.new(); svc.stretch = true; K.full(svc); svc.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(svc)
+	# 3D 畫面用螢幕真實像素來畫（不跟著 780×360 的版面基準放大），展示時固定用完整模型
 	vp = SubViewport.new(); vp.own_world_3d = true; vp.msaa_3d = Viewport.MSAA_4X; vp.positional_shadow_atlas_size = 0
-	svc.add_child(vp)
+	vp.mesh_lod_threshold = 0.0; vp.anisotropic_filtering_level = Viewport.ANISOTROPY_16X
+	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(vp)
+	var tr := TextureRect.new(); tr.texture = vp.get_texture(); tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; tr.stretch_mode = TextureRect.STRETCH_SCALE
+	K.full(tr); tr.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(tr)
 	var env := Environment.new()
 	var sm := ShaderMaterial.new(); var sh := Shader.new(); sh.code = HG_SKY; sm.shader = sh
-	var sky := Sky.new(); sky.sky_material = sm; sky.radiance_size = Sky.RADIANCE_SIZE_32
+	var sky := Sky.new(); sky.sky_material = sm; sky.radiance_size = Sky.RADIANCE_SIZE_256
 	env.background_mode = Environment.BG_SKY; env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR; env.ambient_light_color = Color(0.55, 0.6, 0.68); env.ambient_light_energy = 0.8
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR; env.ambient_light_color = Color(0.72, 0.74, 0.8); env.ambient_light_energy = 0.55
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES; env.tonemap_exposure = 1.05; env.tonemap_white = 6.0
 	env.fog_enabled = true; env.fog_mode = Environment.FOG_MODE_DEPTH; env.fog_light_color = Color("3d5670")
@@ -72,7 +76,7 @@ func build(a) -> void:
 	key_l = DirectionalLight3D.new(); key_l.light_color = Color("ffd9b0"); key_l.light_energy = 1.7
 	key_l.look_at_from_position(Vector3(-3, 3.4, -2.4), Vector3.ZERO, Vector3.UP)
 	key_l.shadow_enabled = true; key_l.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL; key_l.directional_shadow_max_distance = 12.0
-	key_l.shadow_bias = 0.02; key_l.shadow_blur = 1.5
+	key_l.shadow_bias = 0.01; key_l.shadow_normal_bias = 0.6; key_l.shadow_blur = 1.2; key_l.directional_shadow_max_distance = 8.0
 	vp.add_child(key_l)
 	var fill := DirectionalLight3D.new(); fill.light_color = Color("9cc4ff"); fill.light_energy = 0.5
 	fill.look_at_from_position(Vector3(3, 2, 2.5), Vector3.ZERO, Vector3.UP); vp.add_child(fill)
@@ -272,8 +276,15 @@ func drag(rel: Vector2) -> void:
 
 func release() -> void: dragging = false
 
+func _fit_vp() -> void:
+	var vs := get_viewport().get_visible_rect().size
+	var k: float = float(get_window().size.y) / vs.y if vs.y > 0 else 1.0
+	var want := Vector2i(int(size.x * k), int(size.y * k))
+	if want.x > 0 and vp.size != want: vp.size = want
+
 func _process(dt: float) -> void:
 	if not is_open or model == null: return
+	_fit_vp()
 	t += dt; idle += dt; slide *= exp(-9 * dt)
 	if not dragging:
 		if idle > 2.5: vel += (0.28 - vel) * min(1.0, dt * 1.5)

@@ -41,7 +41,7 @@ func build(site_key: String, hi: bool) -> void:
 	var sm := ShaderMaterial.new(); var sh := Shader.new(); sh.code = SKY_SHADER; sm.shader = sh
 	sm.set_shader_parameter("sun_dir", SUN_DIR.normalized())
 	sm.set_shader_parameter("gam", _ev("GAM", 2.2)); sm.set_shader_parameter("gain", _ev("GAIN", 1.0))
-	var sky := Sky.new(); sky.sky_material = sm; sky.radiance_size = Sky.RADIANCE_SIZE_64
+	var sky := Sky.new(); sky.sky_material = sm; sky.radiance_size = Sky.RADIANCE_SIZE_128
 	env = Environment.new()
 	env.background_mode = Environment.BG_SKY; env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -56,7 +56,7 @@ func build(site_key: String, hi: bool) -> void:
 	sun.light_color = Color("fff1d6"); sun.light_energy = _ev("SUN", 1.05)
 	sun.look_at_from_position(Vector3.ZERO, -SUN_DIR.normalized(), Vector3.UP)
 	sun.shadow_enabled = hi; sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 60.0; sun.shadow_bias = 0.02; sun.shadow_normal_bias = 1.0
+	sun.directional_shadow_max_distance = 60.0; sun.shadow_bias = 0.015; sun.shadow_normal_bias = 0.8; sun.shadow_blur = 1.0
 	sun.directional_shadow_blend_splits = true
 	add_child(sun)
 	# 場地模型
