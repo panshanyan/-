@@ -1,7 +1,7 @@
 # 用無頭 Chrome 執行 build/export_glb.js，輸出每架飛機的 GLB（F-104 可用 RCGD_F104_BASE 指定精細模型資料夾）
 import base64, os, sys
 from playwright.sync_api import sync_playwright
-out, keys = sys.argv[1], sys.argv[2:]
+out, keys = os.path.abspath(sys.argv[1]), sys.argv[2:]
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 js = open(os.path.join(root, 'build/export_glb.js')).read()
 with sync_playwright() as p:

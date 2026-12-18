@@ -5,6 +5,8 @@ import { writeFileSync } from 'fs';
 import { PLANES, FlightModel } from '../web/physics.js';
 import { terrainHeight } from '../web/terrain.js';
 import { INFO, CATS } from '../web/hangar.js';
+import { HIFI } from '../web/hifi.js';
+import { PAINTS } from '../web/trainer.js';
 const keys = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(PLANES);
 const clean = o => JSON.parse(JSON.stringify(o, (k, v) => (k === 'design' ? undefined : v)));
 const VMAX = { trainer: 20.3, sport: 24.3, glider: 22, c119: 24.3, f16: 37.5, f18: 39.1, f14: 38.7, f22: 39.7, j20: 40.8, j10: 37.8, f104: 39.8, f5e: 36, f4u: 24.6, p51: 26.1, c130: 24.3 };
@@ -26,7 +28,7 @@ for (const key of keys) {
   writeFileSync(`godot/data/${key}_ref.json`, JSON.stringify(rec));
   const I = INFO[key] || {};
   list.push({ key, name: spec.name, desc: I.desc || '', cat: I.cat || 'basic', easy: I.easy || 50, agile: I.agile || 50, vmax: VMAX[key] || 0,
-    span: spec.span, length: spec.length, mass: spec.mass, vref: spec.vref, jet: !!spec.edf, engines: fm.eng.length });
+    span: spec.span, length: spec.length, mass: spec.mass, vref: spec.vref, credit: HIFI[key] ? HIFI[key].credit : '', paints: spec.detail === 'trainer', jet: !!spec.edf, engines: fm.eng.length });
   console.log(key.padEnd(8), 'strips', String(fm.strips.length).padStart(3), 'end', rec.at(-1).slice(1, 4).map(v => v.toFixed(1)).join(' '), fm.crashInfo || 'ok');
 }
-if (keys.length === Object.keys(PLANES).length) writeFileSync('godot/data/planes.json', JSON.stringify({ cats: CATS, planes: list }, null, 1));
+if (keys.length === Object.keys(PLANES).length) writeFileSync('godot/data/planes.json', JSON.stringify({ cats: CATS, planes: list, paints: Object.entries(PAINTS).map(([k, v]) => ({ key: k, name: v.name, c: '#' + v.c.toString(16).padStart(6, '0') })) }, null, 1));

@@ -2,14 +2,18 @@
 config_version=5
 
 [application]
-config/name="RC 飛行模擬 Godot"
-run/main_scene="res://main.tscn"
+config/name="RC 飛行模擬"
+config/version="1.0"
+config/quit_on_go_back=false
+run/main_scene="res://boot.tscn"
 config/features=PackedStringArray("4.5", "Mobile")
 config/icon="res://icon.png"
 
 [display]
-window/size/viewport_width=1280
-window/size/viewport_height=600
+window/size/viewport_width=780
+window/size/viewport_height=360
+window/size/window_width_override=1300
+window/size/window_height_override=600
 window/handheld/orientation=4
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"

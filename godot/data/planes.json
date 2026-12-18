@@ -34,6 +34,8 @@
    "length": 0.95,
    "mass": 1.1,
    "vref": 14,
+   "credit": "",
+   "paints": true,
    "jet": false,
    "engines": 1
   },
@@ -49,6 +51,8 @@
    "length": 1.15,
    "mass": 1,
    "vref": 13,
+   "credit": "",
+   "paints": false,
    "jet": false,
    "engines": 1
   },
@@ -64,6 +68,8 @@
    "length": 1.2,
    "mass": 1.1,
    "vref": 12,
+   "credit": "",
+   "paints": false,
    "jet": false,
    "engines": 1
   },
@@ -79,6 +85,8 @@
    "length": 1.584,
    "mass": 4.2,
    "vref": 16,
+   "credit": "機模：FlightGear C-119（FGMEMBERS，GPL v2），塗裝為國軍風格",
+   "paints": false,
    "jet": false,
    "engines": 2
   },
@@ -94,6 +102,8 @@
    "length": 1.2416666666666667,
    "mass": 1.6,
    "vref": 18.5,
+   "credit": "機模：FlightGear F-16 團隊（GPL v2）",
+   "paints": false,
    "jet": true,
    "engines": 1
   },
@@ -109,6 +119,8 @@
    "length": 1.2,
    "mass": 1.9,
    "vref": 18.5,
+   "credit": "機模：FlightGear F/A-18C（SammySkycrafts）",
+   "paints": false,
    "jet": true,
    "engines": 2
   },
@@ -124,6 +136,8 @@
    "length": 1.24,
    "mass": 2.4,
    "vref": 18,
+   "credit": "機模：FlightGear F-14B（Alexis Bory、Richard Harrison）",
+   "paints": false,
    "jet": true,
    "engines": 2
   },
@@ -139,6 +153,8 @@
    "length": 1.24,
    "mass": 2.2,
    "vref": 17,
+   "credit": "機模：FlightGear F-22（FGUK，GPL v2）",
+   "paints": false,
    "jet": true,
    "engines": 2
   },
@@ -154,6 +170,8 @@
    "length": 1.275,
    "mass": 2.3,
    "vref": 19.5,
+   "credit": "",
+   "paints": false,
    "jet": true,
    "engines": 2
   },
@@ -169,6 +187,8 @@
    "length": 1.2615384615384615,
    "mass": 1.7,
    "vref": 17.5,
+   "credit": "",
+   "paints": false,
    "jet": true,
    "engines": 1
   },
@@ -184,6 +204,8 @@
    "length": 1.5,
    "mass": 1.35,
    "vref": 20,
+   "credit": "機模：FlightGear F-104S（Megaf，GPL v2），塗裝為台灣空軍風格",
+   "paints": false,
    "jet": true,
    "engines": 1
   },
@@ -199,6 +221,8 @@
    "length": 1.3,
    "mass": 1.35,
    "vref": 17.5,
+   "credit": "機模：FlightGear 巴西 F-5E（CC BY-NC-SA 3.0／GPL）",
+   "paints": false,
    "jet": true,
    "engines": 2
   },
@@ -214,6 +238,8 @@
    "length": 0.9615384615384615,
    "mass": 1.5,
    "vref": 14.5,
+   "credit": "機模：FlightGear F4U（GPL v2）",
+   "paints": false,
    "jet": false,
    "engines": 1
   },
@@ -229,6 +255,8 @@
    "length": 1.0319148936170213,
    "mass": 1.4,
    "vref": 14.5,
+   "credit": "機模：FlightGear P-51D（Hal Van Engel，GPL v2）",
+   "paints": false,
    "jet": false,
    "engines": 1
   },
@@ -244,8 +272,37 @@
    "length": 1.465,
    "mass": 3.7,
    "vref": 16.5,
+   "credit": "機模：FlightGear C-130（Op-RedFlag，GPL v2），塗裝為國軍風格",
+   "paints": false,
    "jet": false,
    "engines": 4
+  }
+ ],
+ "paints": [
+  {
+   "key": "yellow",
+   "name": "黃",
+   "c": "#f4b41a"
+  },
+  {
+   "key": "red",
+   "name": "紅",
+   "c": "#d8322b"
+  },
+  {
+   "key": "green",
+   "name": "綠",
+   "c": "#2f9e57"
+  },
+  {
+   "key": "blue",
+   "name": "藍",
+   "c": "#1f6fd1"
+  },
+  {
+   "key": "orange",
+   "name": "橘",
+   "c": "#ff7a1a"
   }
  ]
 }

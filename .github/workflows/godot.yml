@@ -1,4 +1,4 @@
-name: Build Godot APK
+name: Build RC Sim (Godot 正式版)
 on:
   push:
     branches: [rc-sim]
@@ -8,8 +8,9 @@ permissions:
   contents: write
 env:
   GODOT: 4.5.1
+  SHELL_V: 1          # Godot 外殼版本：換 Godot 版本或改了 boot.gd 才加 1（使用者需重新安裝）
 jobs:
-  apk:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -36,29 +37,76 @@ jobs:
           echo "GD=$HOME/godot-dl/Godot_v${GODOT}-stable_linux.x86_64" >> $GITHUB_ENV
           mkdir -p ~/.config/godot
           printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' "$ANDROID_SDK_ROOT" "$JAVA_HOME" > ~/.config/godot/editor_settings-${GODOT%.*}.tres
-          cat ~/.config/godot/editor_settings-*.tres
-      - name: Physics check (compare with web version)
+      - name: Version
         run: |
-          cd godot && timeout 300 $GD --headless --path . --import || true
+          V=$((1000 + ${{ github.run_number }}))
+          echo "V=$V" >> $GITHUB_ENV
+          echo "{\"v\": $V, \"shell\": $SHELL_V}" > godot/data/build.json
+          cd godot
+          sed -i "s/^version\/code=.*/version\/code=$V/; s/^version\/name=.*/version\/name=\"2.${{ github.run_number }}\"/" export_presets.cfg
+          sed -i "s/^config\/version=.*/config\/version=\"2.${{ github.run_number }}\"/" project.godot
+      - name: Import and checks
+        run: |
+          cd godot && timeout 600 $GD --headless --path . --import || true
+          timeout 120 $GD --headless --path . -s tests/chk.gd | tee chk.log
+          ! grep -q -- "-> false" chk.log
           RCGD_PLANES=trainer,sport,glider,c119,f16,f18,f14,f22,j20,j10,f104,f5e,f4u,p51,c130 timeout 600 $GD --headless --path . -s tests/compare.gd | tee cmp.log
           test "$(grep -c "沒墜機" cmp.log)" = 15
-      - name: Export APK
+          timeout 120 $GD --headless --path . --quit-after 600 2>&1 | tee run.log || true
+          ! grep -q "SCRIPT ERROR" run.log
+      - name: Export Android and Windows
         env:
           GODOT_ANDROID_KEYSTORE_RELEASE_PATH: ${{ github.workspace }}/keystore/rcsim.jks
           GODOT_ANDROID_KEYSTORE_RELEASE_USER: rcsimkey
           GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: rcsimkey
         run: |
-          cd godot
-          sed -i "s/^version\/code=.*/version\/code=${{ github.run_number }}/; s/^version\/name=.*/version\/name=\"0.${{ github.run_number }}\"/" export_presets.cfg
-          mkdir -p ../build
-          timeout 600 $GD --headless --path . --export-release "Android" ../build/RCFlightSim-Godot-v${{ github.run_number }}.apk
+          mkdir -p build/win && cd godot
+          timeout 900 $GD --headless --path . --export-release "Android" ../build/RCFlightSim-v$V.apk
+          timeout 900 $GD --headless --path . --export-release "Windows" ../build/win/RCFlightSim.exe
+          cd ../build/win && zip -q -r ../RCFlightSim-v$V-Windows.zip . && cd .. && ls -la
+      - name: Update patches（只含和基準版不同的檔案）
+        env: { GH_TOKEN: '${{ github.token }}', R: '${{ github.repository }}' }
+        run: |
+          cd godot; B=../build/base; mkdir -p $B
+          gh release view godot-base -R "$R" >/dev/null 2>&1 || gh release create godot-base -R "$R" --prerelease --target "${{ github.sha }}" --title "自動更新基準（請勿刪除）" --notes "Godot 版內容更新的比對基準。"
+          for P in android windows; do
+            N=base-$P-s$SHELL_V.pck; PR=$([ $P = android ] && echo Android || echo Windows)
+            if ! gh release download godot-base -p $N -D $B -R "$R" 2>/dev/null; then
+              timeout 900 $GD --headless --path . --export-pack "$PR" $B/$N
+              gh release upload godot-base $B/$N -R "$R" --clobber
+            fi
+            timeout 900 $GD --headless --path . --export-patch "$PR" ../build/patch-$P-v$V.pck --patches $B/$N
+          done
           ls -la ../build
+      - name: Manifest
+        run: |
+          cd build
+          node -e "
+          const fs=require('fs'),c=require('crypto'),V=+process.env.V,T='godot-v${{ github.run_number }}';
+          const f=n=>{const b=fs.readFileSync(n);return {h:c.createHash('sha256').update(b).digest('hex'),s:b.length}};
+          const apk='RCFlightSim-v'+V+'.apk',zip='RCFlightSim-v'+V+'-Windows.zip',a=f(apk);
+          const m={v:V,tag:T,shell:{android:3,desktop:3},files:[],apk,apkHash:a.h,apkSize:a.s,
+            godot:{v:V,tag:T,shell:+process.env.SHELL_V,
+              android:Object.assign({pck:'patch-android-v'+V+'.pck',app:apk},f('patch-android-v'+V+'.pck')),
+              windows:Object.assign({pck:'patch-windows-v'+V+'.pck',app:zip},f('patch-windows-v'+V+'.pck'))}};
+          fs.writeFileSync('manifest.json',JSON.stringify(m,null,1));console.log(JSON.stringify(m,null,1));"
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: godot-v${{ github.run_number }}
-          name: RC 飛行模擬 Godot 版小樣品 v${{ github.run_number }}
-          body: Godot 版 F-104 小樣品，用來和網頁版比較順暢度。App ID 與原版不同，可以同時安裝。
-          files: build/RCFlightSim-Godot-v${{ github.run_number }}.apk
-          prerelease: true
-          make_latest: false
+          name: RC 飛行模擬 v${{ env.V }}
+          body: |
+            手機：下載 RCFlightSim-v${{ env.V }}.apk 安裝（會直接覆蓋舊版，設定與成績會保留）。
+            電腦：下載 RCFlightSim-v${{ env.V }}-Windows.zip，解壓後執行 RCFlightSim.exe。
+            之後的新版會自動在背景下載；patch-*.pck 與 manifest.json 是自動更新用的檔案。
+          files: |
+            build/RCFlightSim-v${{ env.V }}.apk
+            build/RCFlightSim-v${{ env.V }}-Windows.zip
+            build/patch-*.pck
+            build/manifest.json
+          make_latest: true
           target_commitish: ${{ github.sha }}
+      - name: Publish manifest（舊版 App 與 Godot 版都讀這份）
+        env: { GH_TOKEN: '${{ github.token }}', R: '${{ github.repository }}' }
+        run: |
+          gh release view rcsim-latest -R "$R" >/dev/null 2>&1 || gh release create rcsim-latest -R "$R" --prerelease --target "${{ github.sha }}" --title "自動更新用（請勿刪除）" --notes "App 每次啟動會讀這裡的 manifest.json 判斷有沒有新版。"
+          gh release upload rcsim-latest build/manifest.json --clobber -R "$R"

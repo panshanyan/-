@@ -69,6 +69,7 @@ var touch := false
 var crashed := false
 var crash_info := ""
 var air_time := 0.0
+var event = null                       # {type: crash/landing, text, score, vy}
 var td_vy := 0.0
 var stalled := false
 var stab_active := false
@@ -102,7 +103,7 @@ func reset(x := 0.0, z := 40.0, heading := 0.0) -> void:
 	pos = Vector3(x, Terrain.height(x, z) + rest_y, z)
 	vel = Vector3.ZERO; w = Vector3.ZERO
 	q = Basis.from_euler(Vector3(rest_pitch, heading, 0), EULER_ORDER_YXZ).get_rotation_quaternion()
-	on_ground = true; crashed = false; crash_info = ""; air_time = 0.0
+	on_ground = true; crashed = false; crash_info = ""; air_time = 0.0; event = null
 	alpha = 0.0; beta = 0.0; airspeed = 0.0; stalled = false; sep_w = 0.0
 	gear_k = 1.0; esc = 0.0; thrust = 0.0; eps_cl = 0.0; iP = 0.0; iR = 0.0; stab_active = false
 	for i in eng_om.size(): eng_om[i] = 0.0; eng_ok[i] = true; eng_vi[i] = 0.0; eng_sw[i] = 0.0
@@ -382,7 +383,10 @@ func step(dt: float, ctrl: Dictionary) -> void:
 		_sub(sub, ctrl)
 	pos = cgp - q * cg
 	if crashed: return
-	if touch: air_time = 0.0
+	if touch:
+		if was_air and air0 > 3.0:
+			event = {"type": "landing", "text": "完美降落！" if td_vy < 1.5 else "安全降落", "score": Vector2(vel.x, vel.z).length(), "vy": td_vy}
+		air_time = 0.0
 	else: air_time += dt
 	on_ground = touch
 	stalled = sep_w > 0.28 and airspeed > 2.0 and not on_ground
@@ -407,7 +411,7 @@ func _sub(dt: float, ctrl: Dictionary) -> void:
 			var u := vel + ww.cross(r)
 			if not touch and not on_ground: td_vy = max(0.0, -u.y)
 			touch = true
-			if u.y < -5.0: _crash("落地太重"); return
+			if u.y < -5.0: crash("落地太重 (%.1f m/s)" % -u.y); return
 			var N: float = clamp(g.k * d * (1.0 + d * 12.0) - g.c * u.y, 0.0, 145.0 * s.mass)
 			var stv: float = -h.steer * (surf.rud - trim.rud) * 26.0 * D2R / (1.0 + pow(spd / 4.0, 2)) if h.steer else 0.0
 			var a := q * Vector3(-sin(stv), 0, -cos(stv)); a.y = 0; a = a.normalized()
@@ -427,7 +431,7 @@ func _sub(dt: float, ctrl: Dictionary) -> void:
 			if d <= 0: continue
 			var u := vel + ww.cross(r)
 			var vh := Vector2(u.x, u.z).length()
-			if u.y < -2.5 or vh > h.vmax: _crash(h.why); return
+			if u.y < -2.5 or vh > h.vmax: crash(h.why); return
 			touch = true
 			var mk: float = s.mass / 1.1
 			var N: float = clamp((900.0 * d - 14.0 * u.y) * mk, 0.0, 80.0 * mk)
@@ -447,7 +451,8 @@ func _sub(dt: float, ctrl: Dictionary) -> void:
 	var wl := w.length()
 	if wl > 1e-6: q = (q * Quaternion(w / wl, wl * dt)).normalized()
 
-func _crash(why: String) -> void:
+func crash(why: String) -> void:
 	crashed = true; crash_info = why
+	event = {"type": "crash", "text": why}
 	vel = Vector3.ZERO; w = Vector3.ZERO; airspeed = 0.0; stalled = false
 	for i in eng_om.size(): eng_om[i] = 0.0

@@ -29,6 +29,7 @@ function probe(m) {
 }
 window.go = key => new Promise(ok => {
   const finish = m => { const n = probe(m), g = m.group; g.updateMatrixWorld(true);
+    g.traverse(o => { if (o.isMesh && o.material && o.material.color && o.material.color.getHex() === 0xf4b41a) o.material.name = 'paint'; }); // 練習機可換色的烤漆
     g.traverse(o => { if (o.isMesh) o.geometry = mergeVertices(o.geometry, 1e-4); });
     new GLTFExporter().parse(g, b => { const u = new Uint8Array(b); let s = ''; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); ok(n + ' ' + btoa(s)); }, e => ok('ERR ' + e), { binary: true }); };
   const spec = PLANES[key];

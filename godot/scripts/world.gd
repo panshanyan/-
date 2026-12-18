@@ -1,0 +1,142 @@
+# 場景：網頁版匯出的場地（竹田飛行場／標準練習場）＋天空、光、霧、雲
+class_name World
+extends Node3D
+
+const PILOT_X := 16.0
+const PILOT_Z := 0.0
+const PILOT := Vector3(16, 1.7, 0)
+const SUN_DIR := Vector3(-0.45, 0.72, 0.53)
+static var runway_w := 15.0
+
+var trees: Array = []          # [x, z, y, h, s]（碰撞用）
+var grid := {}                 # 20 m 方格 → 樹
+var sock: Node3D
+var sun: DirectionalLight3D
+var env: Environment
+var site := ""
+
+const SKY_SHADER := """
+shader_type sky;
+uniform vec3 top : source_color = vec3(0.184, 0.435, 0.784);
+uniform vec3 hor : source_color = vec3(0.839, 0.902, 0.949);
+uniform vec3 below : source_color = vec3(0.78, 0.84, 0.88);
+uniform vec3 sun_dir = vec3(-0.45, 0.72, 0.53);
+uniform float gam = 2.2;
+uniform float gain = 1.0;
+void sky() {
+	vec3 vp = EYEDIR;
+	float h = max(vp.y, 0.0);
+	vec3 c = mix(hor, top, pow(h, 0.5));
+	c = mix(c, below, smoothstep(0.0, -0.08, vp.y));
+	float s = max(dot(vp, normalize(sun_dir)), 0.0);
+	c += vec3(1.0, 0.9, 0.7) * (pow(s, 600.0) * 4.0 + pow(s, 12.0) * 0.25 + pow(s, 3.0) * 0.06);
+	COLOR = pow(c, vec3(gam)) * gain;
+}
+"""
+
+func build(site_key: String, hi: bool) -> void:
+	site = site_key
+	runway_w = 15.0 if site == "zhutian" else 12.0
+	# 天空、環境光、霧（和網頁版顏色一致）
+	var sm := ShaderMaterial.new(); var sh := Shader.new(); sh.code = SKY_SHADER; sm.shader = sh
+	sm.set_shader_parameter("sun_dir", SUN_DIR.normalized())
+	sm.set_shader_parameter("gam", _ev("GAM", 2.2)); sm.set_shader_parameter("gain", _ev("GAIN", 1.0))
+	var sky := Sky.new(); sky.sky_material = sm; sky.radiance_size = Sky.RADIANCE_SIZE_64
+	env = Environment.new()
+	env.background_mode = Environment.BG_SKY; env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.85, 0.9, 0.95); env.ambient_light_energy = _ev("AMB", 0.5)
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED if _ev("NOREF", 0) > 0 else Environment.REFLECTION_SOURCE_SKY
+	env.tonemap_mode = int(_ev("TM", 3)) as Environment.ToneMapper; env.tonemap_exposure = _ev("EXPO", 1.05); env.tonemap_white = _ev("WHITE", 6.0)
+	env.fog_enabled = true; env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_light_color = Color("c9dcea"); env.fog_depth_begin = 400.0; env.fog_depth_end = 3400.0; env.fog_depth_curve = 1.0
+	env.fog_sky_affect = 0.0
+	var we := WorldEnvironment.new(); we.environment = env; add_child(we)
+	sun = DirectionalLight3D.new(); sun.name = "Sun"
+	sun.light_color = Color("fff1d6"); sun.light_energy = _ev("SUN", 1.05)
+	sun.look_at_from_position(Vector3.ZERO, -SUN_DIR.normalized(), Vector3.UP)
+	sun.shadow_enabled = hi; sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = 60.0; sun.shadow_bias = 0.02; sun.shadow_normal_bias = 1.0
+	sun.directional_shadow_blend_splits = true
+	add_child(sun)
+	# 場地模型
+	var scene: PackedScene = load("res://models/world_%s.glb" % site)
+	var root := scene.instantiate(); add_child(root)
+	var stack: Array = [root]
+	var biggest: MeshInstance3D = null
+	var bigsz := 0.0
+	while stack.size():
+		var n: Node = stack.pop_back(); stack.append_array(n.get_children())
+		if n.name == "sock": sock = n
+		if n is MeshInstance3D:
+			var mi: MeshInstance3D = n
+			var ex: Dictionary = mi.get_meta("extras") if mi.has_meta("extras") else {}
+			if ex.has("mm"): _multimesh(mi, ex); continue
+			var sz := mi.get_aabb().size.length()
+			if sz > bigsz: bigsz = sz; biggest = mi
+			for si in mi.mesh.get_surface_count():
+				var sm2 = mi.mesh.surface_get_material(si)
+				if sm2 is BaseMaterial3D: sm2.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+			if ex.has("lift"): mi.position.y *= 3.0          # 貼地鋪面：比網頁版多墊高一點，避免閃爍
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if hi else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# 地形：用頂點色染色，往下沉一點讓鋪面不閃
+	if biggest:
+		biggest.position.y -= 0.04
+		for i in biggest.mesh.get_surface_count():
+			var m = biggest.mesh.surface_get_material(i)
+			if m is BaseMaterial3D:
+				m.vertex_color_use_as_albedo = true; m.vertex_color_is_srgb = false
+				m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		biggest.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# 雲
+	var info: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/world_%s.json" % site))
+	trees = info.trees
+	for t in trees:
+		var k := Vector2i(floori(t[0] / 20.0), floori(t[1] / 20.0))
+		if not grid.has(k): grid[k] = []
+		grid[k].append(t)
+	var ctex: Texture2D = load("res://textures/cloud.png")
+	var cmat := StandardMaterial3D.new()
+	cmat.albedo_texture = ctex; cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED; cmat.billboard_keep_scale = true; cmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	var cq := QuadMesh.new(); cq.size = Vector2(1, 1)
+	var n_cl: int = info.clouds.size() if hi else 22
+	for i in n_cl:
+		var c: Array = info.clouds[i]
+		var mi := MeshInstance3D.new(); mi.mesh = cq; mi.material_override = cmat
+		mi.position = Vector3(c[0], c[1], c[2]); mi.scale = Vector3(c[3], c[4], 1)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+
+func _multimesh(mi: MeshInstance3D, ex: Dictionary) -> void:
+	var mats: Array = ex.mm
+	var cols: Array = ex.get("mc", [])
+	var n := mats.size() / 16
+	var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.use_colors = cols.size() > 0
+	mm.mesh = mi.mesh; mm.instance_count = n
+	for i in n:
+		var e := mats.slice(i * 16, i * 16 + 16)
+		var b := Basis(Vector3(e[0], e[1], e[2]), Vector3(e[4], e[5], e[6]), Vector3(e[8], e[9], e[10]))
+		mm.set_instance_transform(i, Transform3D(b, Vector3(e[12], e[13], e[14])))
+		if mm.use_colors: mm.set_instance_color(i, Color(cols[i * 3], cols[i * 3 + 1], cols[i * 3 + 2]))
+	var mmi := MultiMeshInstance3D.new(); mmi.multimesh = mm
+	mmi.transform = mi.transform
+	if mm.use_colors:
+		for i in mi.mesh.get_surface_count():
+			var m = mi.mesh.surface_get_material(i)
+			if m is BaseMaterial3D: m.vertex_color_use_as_albedo = true
+	mi.get_parent().add_child(mmi)
+	mi.queue_free()
+
+func tree_hit(p: Vector3) -> bool:
+	var k := Vector2i(floori(p.x / 20.0), floori(p.z / 20.0))
+	for gx in range(k.x - 1, k.x + 2):
+		for gz in range(k.y - 1, k.y + 2):
+			for t in grid.get(Vector2i(gx, gz), []):
+				var dx: float = p.x - t[0]; var dz: float = p.z - t[1]
+				if dx * dx + dz * dz < pow(1.6 * t[4], 2) and p.y < t[2] + t[3]: return true
+	return false
+
+static func _ev(k: String, d: float) -> float:
+	var v := OS.get_environment("RCGD_" + k)
+	return float(v) if v != "" else d
