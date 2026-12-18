@@ -7,6 +7,9 @@ const SUN_DIR := Vector3(-0.45, 0.72, 0.53)
 var fm: FlightModel
 var plane: Node3D
 var plane_tris := 0
+var buttons: Array[Button] = []
+var touch_n := 0
+var touch_last := ""
 var pivots := []                               # [節點, 轉軸, 類型, 左右]
 var gear: Node3D
 var cam: Camera3D
@@ -72,7 +75,7 @@ func _autotest(dir: String) -> void:
 	for pressed in [true, false]:
 		var ev := InputEventScreenTouch.new(); ev.index = 0; ev.position = at; ev.pressed = pressed
 		Input.parse_input_event(ev); await get_tree().process_frame; await get_tree().process_frame
-	print("觸控按開始飛行 → 模式 ", mode)
+	print("觸控按開始飛行 → 模式 ", mode, "　觸控計數 ", touch_n)
 	if mode != "fly": _start_flight()
 	thr = 1.0; sticks_reset(1.0)
 	await get_tree().create_timer(5.0).timeout
@@ -323,7 +326,10 @@ func _button(parent: Node, t: String, f: Callable, size := 22, accent := false) 
 		var sb := StyleBoxFlat.new(); sb.bg_color = Color(1.0, 0.45, 0.12); sb.set_corner_radius_all(14); sb.content_margin_left = 34; sb.content_margin_right = 34
 		b.add_theme_stylebox_override("normal", sb); b.add_theme_stylebox_override("hover", sb); b.add_theme_stylebox_override("pressed", sb)
 		b.custom_minimum_size = Vector2(0, 72)
-	b.pressed.connect(f); parent.add_child(b); return b
+	b.pressed.connect(f); parent.add_child(b)
+	b.mouse_filter = Control.MOUSE_FILTER_IGNORE      # 不靠 GUI 點擊，改在 _input 用觸控座標自己判斷（手機上 GUI 點擊收不到）
+	buttons.append(b)
+	return b
 
 # 依螢幕比例定位（anchor 0..1）再加上像素位移
 func _place(c: Control, anchor: Vector2, off: Vector2) -> void:
@@ -401,8 +407,19 @@ func _start_flight() -> void:
 	mode = "fly"; ui.hg.visible = false; ui.fly.visible = true
 	_apply_cfg(); _start_ground()
 
+# 觸控：先看是不是點到按鈕（放開時觸發），再交給展示頁旋轉縮放
+func _input(e: InputEvent) -> void:
+	if e is InputEventScreenTouch:
+		touch_n += 1; touch_last = "(%d, %d)" % [int(e.position.x), int(e.position.y)]
+		for b in buttons:
+			if b.is_visible_in_tree() and b.get_global_rect().has_point(e.position):
+				if not e.pressed: b.pressed.emit()
+				get_viewport().set_input_as_handled()
+				return
+	_hangar_input(e)
+
 # 展示頁：一指拖曳旋轉、兩指縮放、滑鼠滾輪縮放
-func _unhandled_input(e: InputEvent) -> void:
+func _hangar_input(e: InputEvent) -> void:
 	if mode != "hangar" or ui.set.visible: return
 	if e is InputEventScreenTouch:
 		if e.pressed: touches[e.index] = e.position
@@ -424,6 +441,7 @@ var _acc := 0.0
 var _frames := 0
 var _worst := 0.0
 var _shown := ""
+var _shown_touch := ""
 func _hud() -> void:
 	var dt := get_process_delta_time()
 	_acc += dt; _frames += 1; _worst = max(_worst, dt)
@@ -432,9 +450,10 @@ func _hud() -> void:
 		var tris := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
 		_shown = "%d fps　最慢 %.1f ms　繪製 %d 次　%.1f 萬面　GPU：%s" % [round(_frames / _acc), _worst * 1000.0, calls, tris / 10000.0, RenderingServer.get_video_adapter_name()]
 		_acc = 0.0; _frames = 0; _worst = 0.0
+	_shown_touch = "　觸控 %d 次 %s" % [touch_n, touch_last]
 	if mode == "hangar":
-		ui.info.text = _shown
+		ui.info.text = _shown + _shown_touch
 		ui.hgstat.text = "精細度：最高（完整模型 %.1f 萬面）" % (plane_tris / 10000.0)
 		return
-	ui.info.text = "%s\n空速 %d km/h　高度 %d m　油門 %d%%　精細度 %s" % [_shown, round(fm.airspeed * 3.6), round(fm.agl), round(thr * 100), LOD_NAMES[cfg.lod]]
+	ui.info.text = "%s%s\n空速 %d km/h　高度 %d m　油門 %d%%　精細度 %s" % [_shown, _shown_touch, round(fm.airspeed * 3.6), round(fm.agl), round(thr * 100), LOD_NAMES[cfg.lod]]
 	ui.msg.text = ("墜機：" + fm.crash_info) if fm.crashed else ("失速！" if fm.stalled else "")
