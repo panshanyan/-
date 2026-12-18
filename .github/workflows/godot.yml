@@ -92,7 +92,7 @@ jobs:
               windows:Object.assign({app:zip},pk('windows'))}};
           fs.writeFileSync('manifest.json',JSON.stringify(m,null,1));console.log(JSON.stringify(m,null,1));"
       - name: Collect files
-        run: ls build/patch-*.pck >/dev/null 2>&1 && cp build/patch-*.pck build/up/ 2>/dev/null; mkdir -p build/up && cp build/patch-*.pck build/up/ 2>/dev/null || true; ls -la build/up
+        run: mkdir -p build/up; cp build/patch-*.pck build/up/ 2>/dev/null || true; ls -la build/up
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: godot-v${{ github.run_number }}
