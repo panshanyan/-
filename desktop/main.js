@@ -1,10 +1,11 @@
 // Windows 外殼：載入與手機版相同的遊戲
-const { app, BrowserWindow, Menu, shell, powerSaveBlocker, protocol, session } = require('electron');
+const { app, BrowserWindow, Menu, shell, powerSaveBlocker, protocol, session, ipcMain } = require('electron');
+const { Updater } = require('./updater');
 const path = require('path'), fs = require('fs');
 app.commandLine.appendSwitch('force_high_performance_gpu');      // 雙顯卡筆電用獨立顯卡
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.setPath('userData', path.join(app.getPath('appData'), 'RCFlightSim')); // 固定資料夾：安裝版與免安裝版共用設定
-protocol.registerSchemesAsPrivileged([{ scheme: 'rcsim', privileges: { standard: true, secure: true } }]); // 固定來源，設定不受安裝路徑影響
+protocol.registerSchemesAsPrivileged([{ scheme: 'rcsim', privileges: { standard: true, secure: true, supportFetchAPI: true } }]); // 固定來源，設定不受安裝路徑影響
 const test = process.env.RCSIM_TEST;                              // 自動測試：結果與截圖輸出到此資料夾
 if (test) app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 if (!test && !app.requestSingleInstanceLock()) app.quit();
@@ -13,8 +14,21 @@ let win;
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
-  const html = fs.readFileSync(path.join(__dirname, 'game', 'index.html'));
-  protocol.handle('rcsim', () => new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } }));
+  // 遊戲檔案：rcsim://game/路徑 → 已下載的新版或內建版本
+  const upd = new Updater(__dirname, app.getPath('userData'));
+  const MIME = { html: 'text/html; charset=utf-8', json: 'application/json', glb: 'model/gltf-binary', js: 'text/javascript' };
+  protocol.handle('rcsim', req => {
+    const p = decodeURIComponent(new URL(req.url).pathname).replace(/^\/+/, '') || 'index.html', f = upd.file(p);
+    if (!f) return new Response('', { status: 404 });
+    return new Response(fs.readFileSync(f), { headers: { 'content-type': MIME[p.split('.').pop()] || 'application/octet-stream', 'cache-control': 'no-cache' } });
+  });
+  ipcMain.on('upd', (e, cmd) => {
+    if (cmd === 'status') { e.returnValue = upd.status(); return; }
+    if (cmd === 'start') upd.check();
+    if (cmd === 'apply') { upd.apply(); win.loadURL('rcsim://game/'); }
+    if (cmd === 'shell' && upd.shellUrl) shell.openExternal(upd.shellUrl);
+  });
+  if (!test) { upd.check(); setInterval(() => upd.check(), 30 * 60 * 1000); }
   win = new BrowserWindow({
     width: 1366, height: 768, minWidth: 900, minHeight: 480, backgroundColor: '#05080c', title: 'RC 飛行模擬', show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },

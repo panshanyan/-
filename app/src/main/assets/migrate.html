@@ -1,0 +1,7 @@
+<!DOCTYPE html><meta charset="utf-8"><body style="background:#000">
+<script>
+// 舊版 App 的設定存在 file:// 的 localStorage；讀出來交給新版（只在第一次開新版時執行一次）
+var o = {};
+try { for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); o[k] = localStorage.getItem(k); } } catch (e) {}
+RCNative.saveLegacy(JSON.stringify(o));
+</script>

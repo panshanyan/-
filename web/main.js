@@ -7,6 +7,7 @@ import { buildPlane } from './model.js';
 import { PAINTS } from './trainer.js';
 import { routeAssistCore } from './assist.js';
 import { LESSONS, Tutor } from './tutorial.js';
+import { startUpdateUi } from './update.js';
 import { ITEMS, Examiner, PAT, C8, BAND, PRE_CHECK, POST_CHECK, isPractice, phaseText } from './exam.js';
 
 const $ = id => document.getElementById(id);
@@ -1188,3 +1189,4 @@ resize();
 updateCamera(0.016);
 requestAnimationFrame(frame);
 window.__dbg = { get fm() { return fm; }, input, sticks, setThrottleStick, cfg, game, examiner, camera, pipCam, scene, renderer, pause: () => pause(), get mdl() { return mdl; } };
+startUpdateUi();

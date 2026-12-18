@@ -60,7 +60,7 @@ function textTex(text, color, w = 512, h = 96) {
 
 export function buildPlane(spec, paintKey) {
   if (spec.detail === 'trainer') return buildTrainer(paintKey);
-  if (spec.detail === 'c119') return buildC119();
+  if (spec.detail === 'c119') return HIFI.c119 ? buildHifi({ ...spec, key: 'c119' }, buildC119()) : buildC119();
   if (spec.detail === 'scale') return HIFI[spec.key] ? buildHifi(spec, buildScale(spec)) : buildScale(spec);
   const g = new THREE.Group();
   const main = paint(spec.color), acc = paint(spec.accent), dark = new THREE.MeshStandardMaterial({ color: 0x1b1b1b, roughness: 0.6 });

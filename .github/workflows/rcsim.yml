@@ -28,12 +28,20 @@ jobs:
         run: gradle :app:assembleRelease --no-daemon
       - name: Rename
         run: cp app/build/outputs/apk/release/app-release.apk RCFlightSim-v${{ github.run_number }}.apk
+      # 自動更新用的檔案：遊戲內容各檔案攤平放進這一版的 Release，版本清單補上 APK 的雜湊（外殼更新時下載）
+      - name: Update files
+        run: |
+          mkdir -p upd && cp app/src/main/assets/game/index.html app/src/main/assets/game/models/*.glb upd/
+          node -e "const fs=require('fs'),c=require('crypto'),a='RCFlightSim-v${{ github.run_number }}.apk',b=fs.readFileSync(a),m=JSON.parse(fs.readFileSync('app/src/main/assets/game/manifest.json'));Object.assign(m,{apk:a,apkHash:c.createHash('sha256').update(b).digest('hex'),apkSize:b.length});fs.writeFileSync('upd/manifest.json',JSON.stringify(m,null,1))"
+          ls -la upd
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: rcsim-v${{ github.run_number }}
           name: RC 飛行模擬 v${{ github.run_number }}
-          body: 下載下面的 RCFlightSim-v${{ github.run_number }}.apk 安裝到手機（橫向遊玩）。
-          files: RCFlightSim-v${{ github.run_number }}.apk
+          body: 下載下面的 RCFlightSim-v${{ github.run_number }}.apk 安裝到手機（橫向遊玩）。裝過 v30 以後的版本會自動更新，不用再手動下載。其餘檔案是自動更新用的。
+          files: |
+            RCFlightSim-v${{ github.run_number }}.apk
+            upd/*
           make_latest: false
           target_commitish: ${{ github.sha }}
   # Windows 電腦版：打包 exe、實際執行一次測試，再放進同一個 Release
@@ -42,3 +50,15 @@ jobs:
     uses: ./.github/workflows/windows.yml
     with:
       tag: rcsim-v${{ github.run_number }}
+  # 全部編好、測完才發布：把這一版的版本清單放到固定的 rcsim-latest，App 就會偵測到新版
+  publish:
+    needs: [build, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish manifest
+        env: { GH_TOKEN: '${{ github.token }}', R: '${{ github.repository }}', TAG: 'rcsim-v${{ github.run_number }}' }
+        run: |
+          gh release download "$TAG" -p manifest.json -R "$R"
+          gh release view rcsim-latest -R "$R" >/dev/null 2>&1 || gh release create rcsim-latest -R "$R" --prerelease --target "${{ github.sha }}" --title "自動更新用（請勿刪除）" --notes "App 每次啟動會讀這裡的 manifest.json 判斷有沒有新版。要下載安裝檔請到各版本 rcsim-vN。"
+          gh release upload rcsim-latest manifest.json --clobber -R "$R"
+          cat manifest.json | head -5

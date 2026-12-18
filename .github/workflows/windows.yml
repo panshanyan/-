@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-node@v5
         with: { node-version: '22' }
       - name: Bundle game
-        run: npm ci && node web/build.mjs && mkdir -p desktop/game && cp app/src/main/assets/index.html desktop/game/
+        run: npm ci && node web/build.mjs && mkdir -p desktop/game && cp -r app/src/main/assets/game/. desktop/game/
       - name: Build EXE
         run: cd desktop && npm install --no-audit --no-fund && npm version 1.0.${{ github.run_number }} --no-git-tag-version --allow-same-version && npm run dist && ls -la dist/*.exe
         env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }

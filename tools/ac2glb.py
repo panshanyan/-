@@ -1,6 +1,7 @@
 # AC3D (.ac, FlightGear 機模) → GLB 轉檔：保留零件名稱與階層，讓 App 可以動舵面
 # 用法：python3 tools/ac2glb.py 模型.ac[,另一個.ac...] 輸出.glb [略過的零件名稱,...]
 # 多個 .ac 會合併成一個模型（例如機身與另外存檔的外翼），座標需相同
+# 也可寫成 檔名@x:y:z=名稱，把同一個零件（如螺旋槳）放到不同位置
 import sys, re, math, struct, json, io, os
 import numpy as np
 from PIL import Image
@@ -108,7 +109,12 @@ def build(o):
     return ni
 files = src.split(',')
 g.nodes.append(Node(name='root', children=[]))
-for f in files:
-    parse(f); r = obj(); g.nodes[0].children.append(build(r))
+for f in files:   # 每個檔可寫成 檔名@x:y:z=名稱：放到指定位置（AC 座標）並包一層命名節點
+    f, _, nm = f.partition('='); f, _, at = f.partition('@')
+    base = os.path.dirname(f) or '.'; parse(f); r = obj(); ni = build(r)
+    if at or nm:
+        g.nodes.append(Node(name=nm or None, translation=[float(v) for v in at.split(':')] if at else None, children=[ni] if ni is not None else []))
+        ni = len(g.nodes) - 1
+    g.nodes[0].children.append(ni)
 g.buffers = [Buffer(byteLength=len(blob))]; g.set_binary_blob(bytes(blob)); g.save_binary(out)
 print(out, os.path.getsize(out) // 1024, 'KB', len(g.nodes), 'nodes', len(g.meshes), 'meshes', sum(a.count for a in g.accessors if a.type == 'SCALAR') // 3, 'tris')

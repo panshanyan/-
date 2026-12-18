@@ -4,9 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>RC 飛行模擬</title>
+<script>
+// 版本資訊（打包時填入）；舊版 App（file:// 載入）的設定在第一次開新版時搬過來
+window.__build = /*VERSION*/;
+try { if (window.RCNative && !localStorage.getItem('__migrated')) { var L = RCNative.legacy(); if (L) { var o = JSON.parse(L); for (var k in o) if (localStorage.getItem(k) == null) localStorage.setItem(k, o[k]); } localStorage.setItem('__migrated', '1'); } } catch (e) {}
+</script>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
 html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;color:#fff;touch-action:none}
+#upd{position:fixed;left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:50;display:none;align-items:center;gap:10px;padding:8px 10px 8px 16px;border-radius:14px;background:rgba(12,18,26,.92);border:1px solid rgba(255,255,255,.16);font-size:14px;box-shadow:0 6px 24px rgba(0,0,0,.4);max-width:92vw}
+#upd.show{display:flex}#upd button{border:0;border-radius:9px;padding:7px 12px;font:inherit;font-weight:700;color:#fff;background:#ff7a1a}#upd #updX{background:transparent;color:#aab;padding:4px 6px}#upd #updB:empty{display:none}
 canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
 #hud{position:fixed;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:flex-start;padding:max(8px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) 0 max(10px,env(safe-area-inset-left));pointer-events:none}
 #tele{display:flex;gap:6px;flex-wrap:wrap}
@@ -169,6 +176,7 @@ body.inHangar :is(#hud,.stick,.bpad,#pip,#mark,#warn,#toast,#tut,#mini){display:
   </div>
 </div>
 <div id="warn">失速！</div>
+<div id="upd"><span id="updT"></span><button id="updB"></button><button id="updX">✕</button></div>
 <div id="toast"><h2 id="toastT"></h2><p id="toastP"></p></div>
 
 
@@ -180,7 +188,7 @@ body.inHangar :is(#hud,.stick,.bpad,#pip,#mark,#warn,#toast,#tut,#mini){display:
       <button class="mode m-tut" id="mTut"><div class="ic">🎓</div><b>新手教學</b><span>一步步學會四個操作桿與降落要領</span><div class="badge" id="tutProg">0/5</div></button>
       <button class="mode m-exam" id="mExam"><div class="ic">📋</div><b>考照模式</b><span>依民航局無人飛機（定翼）術科基準：滑行、起飛、五邊、8 字、降落、迫降</span><div class="badge" id="examBadge">定翼術科</div></button>
     </div>
-    <div class="homeBar"><button class="btn" id="hSet">⚙ 設定</button><span class="mini">by ynfly_fpv</span></div>
+    <div class="homeBar"><button class="btn" id="hSet">⚙ 設定</button><span class="mini">by ynfly_fpv　<span id="verTxt"></span></span></div>
   </div>
 </div>
 
