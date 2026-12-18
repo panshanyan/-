@@ -119,11 +119,11 @@ export function buildScale(spec) {
     const seats = d.seats || [d.canopy[0][0] + (d.canopy.at(-1)[0] - d.canopy[0][0]) * .55];
     // 儀表板遮罩與抬頭顯示器
     { const zp = Math.max(Z(seats[0]) - .8 * m, z0 + L * .3), a = cap(zp), y = top(zp), w = a[1] * .62, hc = Math.max(.002, Math.min(.26 * m, (a[3] + a[2] / 2 - y) * .6));
-      const b = addC(new THREE.BoxGeometry(w, hc, .25 * m), std(0x2a2e32, { roughness: .9 })); b.position.set(0, y + hc / 2, zp);
+      const b = addC(new THREE.BoxGeometry(w, hc, .25 * m), std(0x2a2e32, { roughness: .9 })); b.position.set(0, y + hc / 2, zp); b.userData.panel = 1;
       const scr = document.createElement('canvas'); scr.width = 128; scr.height = 32; const x = scr.getContext('2d'); x.fillStyle = '#111'; x.fillRect(0, 0, 128, 32);
       for (const [px, c] of [[8, '#3c8'], [50, '#2a7'], [92, '#6ad']]) { x.fillStyle = c; x.fillRect(px, 6, 28, 20); }
-      const t = new THREE.CanvasTexture(scr); const p = addC(new THREE.PlaneGeometry(w * .9, hc * .8), new THREE.MeshBasicMaterial({ map: t })); p.position.set(0, y + hc * .45, zp + .126 * m);
-      if (d.cat === 'jet') { const h = addC(new THREE.PlaneGeometry(w * .45, .2 * m), new THREE.MeshPhysicalMaterial({ color: 0x9fffbf, transparent: true, opacity: .25, roughness: .05, depthWrite: false, side: THREE.DoubleSide })); h.position.set(0, y + hc + .09 * m, zp + .05 * m); h.rotation.x = -.35; } }
+      const t = new THREE.CanvasTexture(scr); const p = addC(new THREE.PlaneGeometry(w * .9, hc * .8), new THREE.MeshBasicMaterial({ map: t })); p.position.set(0, y + hc * .45, zp + .126 * m); p.userData.panel = 1;
+      if (d.cat === 'jet') { const h = addC(new THREE.PlaneGeometry(w * .45, .2 * m), new THREE.MeshPhysicalMaterial({ color: 0x9fffbf, transparent: true, opacity: .25, roughness: .05, depthWrite: false, side: THREE.DoubleSide })); h.position.set(0, y + hc + .09 * m, zp + .05 * m); h.rotation.x = -.35; h.userData.panel = 1; } }
     for (const zs of seats) {
       const z = Z(zs), a = cap(z), y = top(z), ceil = a[3] + a[2] / 2 - .002;
       const hr = .145 * m, hy = Math.min(y + .32 * m, ceil - hr - .01 * m);

@@ -3,13 +3,13 @@
 // 所有模型座標：機頭朝 -X、上 +Y、左翼 +Z（FlightGear 慣例）
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { toCreasedNormals, mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { LIVERY } from './livery.js';
 
 const NOGEAR = /door|bay|flap|well|indexer|seal|hose/i;
 export const HIFI = {
-  f16: { file: 'f16.glb', credit: '機模：FlightGear F-16 團隊（GPL v2）', hide: /^(Chute|Box|BoxLeft|BoxRight|FanRHighSpeed|FanR|RNLAF_Tailroot|Rect|Transparency)/, flame: /^(ExternalFlame|InternalFlame|Afetrburner)/, gear: /^LandingGear$/,
-    ail: /Aileron|Flap$/, stab: /HorizonTail/, rud: /^Rudder/, ailMax: 21, stabMax: 25, tailMax: 5, rudMax: 30, pilot: 1 },
+  f16: { file: 'f16.glb', credit: '機模：FlightGear F-16 團隊（GPL v2）', hide: /^(Chute|Box|BoxLeft|BoxRight|FanRHighSpeed|FanR|RNLAF_Tailroot|Rect)$/, flame: /^(ExternalFlame|InternalFlame|Afetrburner)/, gear: /^LandingGear$/,
+    ail: /Aileron|Flap$/, stab: /HorizonTail/, rud: /^Rudder/, ailMax: 21, stabMax: 25, tailMax: 5, rudMax: 30, pilot: 1, canopy: /^CanopyForwardOutside$/ },
   f18: { file: 'f18.glb', credit: '機模：FlightGear F/A-18C（SammySkycrafts）', hide: /puff|shadow/i, flame: /flame|burner/i, gear: /^(FrontGear|FrontWheels|LeftRearWheel|RightRearWheel|LeftGear|RightGear|.*MainGear.*)$/,
     ail: /^(Left|Right)Aileron$/, stab: /^(Left|Right)Stabilizer$/, rud: /^(Left|Right)Rudder$/, ailMax: 25, stabMax: 22, tailMax: 6, rudMax: 30, pilot: 1 },
   f14: { file: 'f14.glb', credit: '機模：FlightGear F-14B（Alexis Bory、Richard Harrison）', hide: /^(Ladder|gear-indexer)/, flame: /flame|burner/i, gear: /^(MainWheel[LR]|NsWheel|MnGrStrut.*|NsGearStrut.*|WheelBrake.*)$/,
@@ -27,9 +27,9 @@ export const HIFI = {
     ail: /^aileron(Left|Right)$/, elev: /^elevator$/, rud: /^rudder$/, prop: /^(propBlade\d|spinner)$/, ailMax: 17, stabMax: 24, rudMax: 28 },
   f22: { file: 'f22.glb', credit: '機模：FlightGear F-22（FGUK，GPL v2）', fixAlpha: 1, gear: /Gear|Wheel|wheel|gear-axl/,
     ail: /^(left|right)-aileron/, stab: /^(left|right)-elevator/, rud: /^(left|right)-rudder$/, ailMax: 22, stabMax: 25, tailMax: 8, rudMax: 30 },
-  c130: { file: 'c130.glb', credit: '機模：FlightGear C-130（Op-RedFlag，GPL v2）', hide: /^cables$/, gear: /^roue/,
+  c130: { file: 'c130.glb', credit: '機模：FlightGear C-130（Op-RedFlag，GPL v2），塗裝為國軍風格', livery: 1, hide: /^cables$/, gear: /^roue/,
     ail: /^aileron[DG]$/, elev: /^profondeur$/, rud: /^direction$/, prop: /^prop[1-4]$/, ailMax: 20, stabMax: 24, rudMax: 28 },
-  c119: { file: 'c119.glb', credit: '機模：FlightGear C-119（FGMEMBERS，GPL v2）', hide: /^((propblur|propdisc)[DG]|cables|antennes)$/, gear: /^roue[ADG]$/,
+  c119: { file: 'c119.glb', credit: '機模：FlightGear C-119（FGMEMBERS，GPL v2），塗裝為國軍風格', livery: 1, hide: /^((propblur|propdisc)[DG]|cables|antennes)$/, gear: /^roue[ADG]$/,
     ail: /^aileron[DG]$/, elev: /^profondeur$/, rud: /^direction[DG]$/, prop: /^helice[DG]$/, ailMax: 20, stabMax: 24, rudMax: 28 },
 };
 
@@ -44,21 +44,58 @@ function load(key) {
   return cache[key];
 }
 
+// 把一群網格依材質合併成 container 底下的幾個網格（座標換算到 container），原網格移除
+const _m = new THREE.Matrix4(), _inv = new THREE.Matrix4();
+function merge(container, list) {
+  container.updateMatrixWorld(true); _inv.copy(container.matrixWorld).invert();
+  const groups = new Map();
+  for (const o of list) {
+    if (!o.isMesh || !o.parent) continue;
+    o.updateWorldMatrix(true, false);
+    let g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone();
+    g.applyMatrix4(_m.multiplyMatrices(_inv, o.matrixWorld));
+    for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k);
+    g.morphAttributes = {};
+    const key = o.material.uuid + '|' + Object.keys(g.attributes).sort().join();
+    if (!groups.has(key)) groups.set(key, { mat: o.material, list: [], cast: false, order: o.renderOrder });
+    const G = groups.get(key); G.list.push(g); G.cast = G.cast || o.castShadow;
+    // 網格底下若還掛著其他零件，換成空節點保留它們
+    if (o.children.length) { const e = new THREE.Object3D(); e.name = o.name; e.position.copy(o.position); e.quaternion.copy(o.quaternion); e.scale.copy(o.scale); o.parent.add(e); while (o.children.length) e.add(o.children[0]); }
+    o.removeFromParent();
+  }
+  for (const G of groups.values()) {
+    const geo = mergeGeometries(G.list, false); if (!geo) { console.warn('merge failed', G.mat.name, G.list.map(g => Object.keys(g.attributes).map(k => k + g.attributes[k].itemSize + (g.attributes[k].normalized ? 'n' : '') + g.attributes[k].array.constructor.name).join()).join(' / ')); continue; }
+    const mm = new THREE.Mesh(geo, G.mat); mm.castShadow = G.cast; mm.receiveShadow = !G.mat.transparent; mm.renderOrder = G.order;
+    container.add(mm);
+  }
+}
+
 export function buildHifi(spec, fallback) {
   const H = HIFI[spec.key], root = new THREE.Group(), P = { ail: [], stab: [], rud: [], flame: [], gear: [], sweep: [], prop: [] };
   root.add(fallback.group);
   let ready = false; const discs = [];
   load(spec.key).then(src => {
+    // 所有轉軸、對齊都在飛機自身座標計算：載入完成時飛機可能已經擺在跑道或空中，先暫時移回原點，最後放回
+    const par = root.parent, pos = root.position.clone(), quat = root.quaternion.clone(), scl = root.scale.clone();
+    if (par) par.remove(root);
+    root.position.set(0, 0, 0); root.quaternion.identity(); root.scale.set(1, 1, 1); root.updateMatrixWorld(true);
     const m = src.clone(true);
+    // 材質：同一個原始材質只調整一次；屬性完全相同的材質共用一個（之後才能合併成少數幾次繪製）
+    const byOld = new Map(), bySig = new Map();
+    const sig = t => [t.color.getHex(), t.map ? t.map.uuid : '', t.transparent, t.opacity.toFixed(3), t.roughness, t.metalness, t.emissive ? t.emissive.getHex() : 0, t.emissiveMap ? t.emissiveMap.uuid : '', t.side, t.depthWrite].join('|');
     m.traverse(o => {
       if (!o.isMesh) return;
       o.geometry = toCreasedNormals(o.geometry, 38 * D);
-      const old = o.material, mat = old.clone();
+      const old = o.material;
+      if (byOld.has(old)) { const t = byOld.get(old); o.material = t; o.castShadow = o.receiveShadow = !t.transparent; if (t.transparent) o.renderOrder = 2; return; }
+      let mat = old.clone();
       if (H.fixAlpha && mat.transparent && mat.opacity < .02) Object.assign(mat, { transparent: false, opacity: 1 });  // 原檔透明度誤設為 0 的材質
       const glass = /glass|canopy.*in|trans/i.test(old.name) || (mat.transparent && mat.opacity < .8);
-      if (glass) Object.assign(mat, { transparent: true, opacity: Math.min(.4, mat.opacity), roughness: .03, metalness: .3, envMapIntensity: 2.2, depthWrite: false });
+      if (glass) Object.assign(mat, { transparent: true, opacity: Math.max(.22, Math.min(.4, mat.opacity)), roughness: .03, metalness: .3, envMapIntensity: 2.2, depthWrite: false });
       else if (!/light|emissive/i.test(old.name) && !mat.transparent) { Object.assign(mat, { roughness: .58, metalness: .12, envMapIntensity: .9 }); if (mat.map) mat.color.multiplyScalar(.85); }
       if (!mat.transparent) mat.side = THREE.DoubleSide;   // 原始模型有些面方向相反
+      const k = sig(mat); if (bySig.has(k)) mat = bySig.get(k); else bySig.set(k, mat);
+      byOld.set(old, mat);
       o.material = mat; o.castShadow = o.receiveShadow = !mat.transparent;
       if (mat.transparent) o.renderOrder = 2;
     });
@@ -110,8 +147,30 @@ export function buildHifi(spec, fallback) {
     }
     m.traverse(o => { if (H.flame && H.flame.test(o.name || '')) { P.flame.push(o); o.visible = false; } });
     P.gear = find(H.gear).filter(o => !NOGEAR.test(o.name));
-    if (H.pilot && fallback.cockpit) root.add(fallback.cockpit);   // 借用程式產生的飛行員與座椅
+    if (H.pilot && fallback.cockpit) {   // 借用程式產生的飛行員與座椅
+      const ck = fallback.cockpit; root.add(ck);
+      const cn = H.canopy && find(H.canopy)[0];
+      if (cn) {   // 依模型座艙罩的位置大小擺進去：前後對齊座艙罩中段，頭頂在罩頂下方
+        for (const o of [...ck.children]) if (o.userData.panel) o.removeFromParent();   // 儀表板、抬頭顯示器用模型自己的
+        const cb = new THREE.Box3().setFromObject(cn); ck.updateMatrixWorld(true); const kb = new THREE.Box3().setFromObject(ck);
+        const f = Math.min(1, (cb.max.z - cb.min.z) * .62 / (kb.max.z - kb.min.z));
+        ck.scale.multiplyScalar(f); ck.updateMatrixWorld(true); const k2 = new THREE.Box3().setFromObject(ck);
+        ck.position.x += (cb.min.x + cb.max.x) / 2 - (k2.min.x + k2.max.x) / 2;
+        ck.position.z += (cb.min.z * .45 + cb.max.z * .55) - (k2.min.z + k2.max.z) / 2;
+        ck.position.y += cb.max.y - (cb.max.y - cb.min.y) * .12 - k2.max.y;
+      }
+    }
+    // 手機效能：不會動的零件依材質合併成少數幾塊（原本數百個零件＝數百次繪製）；舵面、螺旋槳、起落架各自合併
+    const gearG = new THREE.Group(); m.add(gearG);
+    merge(gearG, meshes(P.gear)); P.gear = [gearG];
+    const skip = new Set(); for (const o of P.flame) o.traverse(c => skip.add(c));
+    merge(m, meshes([m]).filter(o => !skip.has(o) && !gearG.children.includes(o)));
+    for (const p of [...P.ail, ...P.stab, ...P.rud, ...P.sweep]) merge(p.piv, meshes([p.piv]));
+    for (const p of P.prop) merge(p, meshes([p]));
     root.remove(fallback.group);
+    root.position.copy(pos); root.quaternion.copy(quat); root.scale.copy(scl);
+    if (par) par.add(root);
+    root.updateMatrixWorld(true);
     ready = true;
     window.dispatchEvent(new CustomEvent('hifi-ready', { detail: spec.key }));
   }).catch(e => console.warn('hifi', spec.key, e));
