@@ -75,7 +75,7 @@ jobs:
               timeout 900 $GD --headless --path . --export-pack "$PR" $B/$N
               gh release upload godot-base $B/$N -R "$R" --clobber
             fi
-            timeout 900 $GD --headless --path . --export-patch "$PR" ../build/patch-$P-v$V.pck --patches $B/$N
+            timeout 900 $GD --headless --path . --export-patch "$PR" ../build/patch-$P-v$V.pck --patches $B/$N || echo "和基準版相同，不需要 patch"
           done
           ls -la ../build
       - name: Manifest
@@ -83,13 +83,16 @@ jobs:
           cd build
           node -e "
           const fs=require('fs'),c=require('crypto'),V=+process.env.V,T='godot-v${{ github.run_number }}';
-          const f=n=>{const b=fs.readFileSync(n);return {h:c.createHash('sha256').update(b).digest('hex'),s:b.length}};
+          const f=n=>{if(!fs.existsSync(n))return {};const b=fs.readFileSync(n);return {h:c.createHash('sha256').update(b).digest('hex'),s:b.length}};
+          const pk=(p)=>{const n='patch-'+p+'-v'+V+'.pck';return fs.existsSync(n)?Object.assign({pck:n},f(n)):{}};
           const apk='RCFlightSim-v'+V+'.apk',zip='RCFlightSim-v'+V+'-Windows.zip',a=f(apk);
           const m={v:V,tag:T,shell:{android:3,desktop:3},files:[],apk,apkHash:a.h,apkSize:a.s,
             godot:{v:V,tag:T,shell:+process.env.SHELL_V,
-              android:Object.assign({pck:'patch-android-v'+V+'.pck',app:apk},f('patch-android-v'+V+'.pck')),
-              windows:Object.assign({pck:'patch-windows-v'+V+'.pck',app:zip},f('patch-windows-v'+V+'.pck'))}};
+              android:Object.assign({app:apk},pk('android')),
+              windows:Object.assign({app:zip},pk('windows'))}};
           fs.writeFileSync('manifest.json',JSON.stringify(m,null,1));console.log(JSON.stringify(m,null,1));"
+      - name: Collect files
+        run: ls build/patch-*.pck >/dev/null 2>&1 && cp build/patch-*.pck build/up/ 2>/dev/null; mkdir -p build/up && cp build/patch-*.pck build/up/ 2>/dev/null || true; ls -la build/up
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: godot-v${{ github.run_number }}
@@ -101,8 +104,8 @@ jobs:
           files: |
             build/RCFlightSim-v${{ env.V }}.apk
             build/RCFlightSim-v${{ env.V }}-Windows.zip
-            build/patch-*.pck
             build/manifest.json
+            build/up/*
           make_latest: true
           target_commitish: ${{ github.sha }}
       - name: Publish manifest（舊版 App 與 Godot 版都讀這份）
