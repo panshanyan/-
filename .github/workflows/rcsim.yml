@@ -2,6 +2,7 @@ name: Build RC Sim APK
 on:
   push:
     branches: [rc-sim]
+    paths-ignore: ['godot/**', '.github/workflows/godot.yml']
   workflow_dispatch:
 permissions:
   contents: write

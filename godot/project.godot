@@ -1,0 +1,36 @@
+; Godot 版 RC 飛行模擬（效能比較用的小樣品）
+config_version=5
+
+[application]
+config/name="RC 飛行模擬 Godot"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.5", "Mobile")
+config/icon="res://icon.png"
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=600
+window/handheld/orientation=4
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/vsync/vsync_mode=1
+
+[gui]
+
+theme/custom_font="res://fonts/ui.otf"
+
+[input_devices]
+pointing/emulate_mouse_from_touch=false
+pointing/emulate_touch_from_mouse=true
+
+[physics]
+common/physics_ticks_per_second=120
+common/physics_interpolation=true
+
+[rendering]
+renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="mobile"
+textures/vram_compression/import_etc2_astc=true
+anti_aliasing/quality/msaa_3d=1
+lights_and_shadows/directional_shadow/size=2048
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=1

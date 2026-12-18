@@ -129,7 +129,7 @@ export function buildHifi(spec, fallback) {
     };
     // 同一片舵面若拆成好幾個網格（名稱只差 _0、_1），合成一組一起轉
     const groups = re => { const g = {}; for (const o of find(re)) (g[o.name.replace(/_\d+$/, '')] ||= []).push(o); return Object.values(g); };
-    for (const [grp, re, up, frac] of [['ail', H.ail, 0, 0], ['stab', H.stab, 0, .3], ['stab', H.elev, 0, 0], ['rud', H.rud, 1, 0]]) if (re) for (const L of groups(re)) { const h = hinge(L, up, frac); if (h) P[grp].push(h); }
+    for (const [grp, re, up, frac] of [['ail', H.ail, 0, 0], ['stab', H.stab, 0, .3], ['stab', H.elev, 0, 0], ['rud', H.rud, 1, 0]]) if (re) for (const L of groups(re)) { const h = hinge(L, up, frac); if (h) { h.piv.name = grp + (h.side > 0 ? 'R' : 'L') + P[grp].length; h.piv.userData = { axis: h.ax.toArray(), side: h.side }; P[grp].push(h); } }   // 名稱與轉軸給匯出（Godot 版）用
     if (H.sweep) for (const [s, re] of [[-1, H.sweep.L], [1, H.sweep.R]]) {
       const L = find(re), wing = L.find(o => /^Wing/.test(o.name)); if (!wing) continue;
       const V = [], v = new THREE.Vector3(); for (const o of meshes([wing])) { const p = o.geometry.attributes.position; for (let i = 0; i < p.count; i++) V.push(v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld).clone()); }
@@ -161,7 +161,7 @@ export function buildHifi(spec, fallback) {
       }
     }
     // 手機效能：不會動的零件依材質合併成少數幾塊（原本數百個零件＝數百次繪製）；舵面、螺旋槳、起落架各自合併
-    const gearG = new THREE.Group(); m.add(gearG);
+    const gearG = new THREE.Group(); gearG.name = 'gear'; m.add(gearG);
     merge(gearG, meshes(P.gear)); P.gear = [gearG];
     const skip = new Set(); for (const o of P.flame) o.traverse(c => skip.add(c));
     merge(m, meshes([m]).filter(o => !skip.has(o) && !gearG.children.includes(o)));
