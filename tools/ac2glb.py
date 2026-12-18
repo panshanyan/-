@@ -1,5 +1,6 @@
 # AC3D (.ac, FlightGear 機模) → GLB 轉檔：保留零件名稱與階層，讓 App 可以動舵面
-# 用法：python3 tools/ac2glb.py 模型.ac 輸出.glb [略過的零件名稱,...]
+# 用法：python3 tools/ac2glb.py 模型.ac[,另一個.ac...] 輸出.glb [略過的零件名稱,...]
+# 多個 .ac 會合併成一個模型（例如機身與另外存檔的外翼），座標需相同
 import sys, re, math, struct, json, io, os
 import numpy as np
 from PIL import Image
@@ -7,15 +8,16 @@ from pygltflib import GLTF2, Scene, Node, Mesh, Primitive, Attributes, Buffer, B
 
 src, out = sys.argv[1], sys.argv[2]
 skip = set(sys.argv[3].split(',')) if len(sys.argv) > 3 and sys.argv[3] else set()
-base = os.path.dirname(src)
-tok = open(src, encoding='latin-1').read().split('\n')
-mats, i = [], 1
+base = os.path.dirname(src.split(',')[0])
 def rd(): 
     global i
-    l = tok[i]; i += 1; return l
-while tok[i].startswith('MATERIAL'):
-    l = rd(); m = re.match(r'MATERIAL "(.*?)"\s+rgb ([\d.]+) ([\d.]+) ([\d.]+)\s+amb .*?emis ([\d.]+) ([\d.]+) ([\d.]+)\s+spec ([\d.]+) .*?shi (\d+)\s+trans ([\d.]+)', l)
-    mats.append(dict(name=m[1], rgb=[float(m[2]), float(m[3]), float(m[4])], emis=[float(m[5]), float(m[6]), float(m[7])], spec=float(m[8]), shi=int(m[9]), trans=float(m[10])))
+    l = tok[i] if i < len(tok) else 'kids 0'; i += 1; return l
+def parse(path):
+  global tok, i, mats
+  tok = open(path, encoding='latin-1').read().split('\n'); mats, i = [], 1
+  while tok[i].startswith('MATERIAL'):
+      l = rd(); m = re.match(r'MATERIAL "(.*?)"\s+rgb ([\d.]+) ([\d.]+) ([\d.]+)\s+amb .*?emis ([\d.]+) ([\d.]+) ([\d.]+)\s+spec ([\d.]+) .*?shi (\d+)\s+trans ([\d.]+)', l)
+      mats.append(dict(name=m[1], rgb=[float(m[2]), float(m[3]), float(m[4])], emis=[float(m[5]), float(m[6]), float(m[7])], spec=float(m[8]), shi=int(m[9]), trans=float(m[10])))
 
 def obj():
     o = dict(name='', kids=[], loc=[0, 0, 0], rot=None, tex=None, verts=[], surfs=[], crease=None)
@@ -29,6 +31,7 @@ def obj():
         elif k == 'rot': o['rot'] = list(map(float, p[1:10]))
         elif k == 'texture': o['tex'] = l.split('"')[1]
         elif k == 'crease': o['crease'] = float(p[1])
+        elif k == 'data': rd()  # 跳過資料區塊
         elif k == 'numvert':
             for _ in range(int(p[1])): o['verts'].append(list(map(float, rd().split()[:3])))
         elif k == 'numsurf':
@@ -41,7 +44,6 @@ def obj():
             for _ in range(int(p[1])): o['kids'].append(obj())
             return o
 
-root = obj()
 g = GLTF2(); g.scenes = [Scene(nodes=[0])]; blob = bytearray(); texmap = {}
 def push(arr, target=None):
     global blob
@@ -60,7 +62,7 @@ def texidx(name):
 g.samplers = [Sampler(magFilter=9729, minFilter=9987, wrapS=10497, wrapT=10497)]
 matcache = {}
 def material(mi, tex):
-    key = (mi, tex)
+    key = (id(mats), mi, tex)
     if key in matcache: return matcache[key]
     m = mats[mi]; pbr = PbrMetallicRoughness(baseColorFactor=m['rgb'] + [1 - m['trans']], metallicFactor=0.0, roughnessFactor=max(0.25, 1 - m['shi'] / 160))
     alpha = 'OPAQUE'
@@ -104,6 +106,9 @@ def build(o):
         if c is not None: n.children.append(c)
     if not n.children: n.children = None
     return ni
-build(root)
+files = src.split(',')
+g.nodes.append(Node(name='root', children=[]))
+for f in files:
+    parse(f); r = obj(); g.nodes[0].children.append(build(r))
 g.buffers = [Buffer(byteLength=len(blob))]; g.set_binary_blob(bytes(blob)); g.save_binary(out)
 print(out, os.path.getsize(out) // 1024, 'KB', len(g.nodes), 'nodes', len(g.meshes), 'meshes', sum(a.count for a in g.accessors if a.type == 'SCALAR') // 3, 'tris')
