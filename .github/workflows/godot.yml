@@ -40,8 +40,8 @@ jobs:
       - name: Physics check (compare with web version)
         run: |
           cd godot && timeout 300 $GD --headless --path . --import || true
-          timeout 120 $GD --headless --path . -s tests/compare.gd --quit-after 100 | tee cmp.log
-          grep -q "沒墜機" cmp.log
+          RCGD_PLANES=trainer,sport,glider,c119,f16,f18,f14,f22,j20,j10,f104,f5e,f4u,p51,c130 timeout 600 $GD --headless --path . -s tests/compare.gd | tee cmp.log
+          test "$(grep -c "沒墜機" cmp.log)" = 15
       - name: Export APK
         env:
           GODOT_ANDROID_KEYSTORE_RELEASE_PATH: ${{ github.workspace }}/keystore/rcsim.jks

@@ -17,6 +17,7 @@ class Strip:
 	var AR: float; var kInd: float; var a0: float; var cm0: float; var stall: float; var cd0: float
 	var tau: float; var em: float; var mov: bool
 	var sep := 1.0; var al := 0.0
+	var swing := false; var r0 := Vector3.ZERO
 
 var spec: Dictionary
 var strips: Array[Strip] = []
@@ -24,6 +25,16 @@ var wheels: Array = []
 var hard: Array = []
 var eng_r: Array[Vector3] = []
 var eng_om: Array[float] = []
+var eng_ok: Array[bool] = []           # 考照緊急程序可讓某具動力失效
+var eng_vi: Array[float] = []           # 滑流誘導速度
+var eng_sw: Array[float] = []           # 滑流旋轉
+var eng_I: Array[float] = []            # 馬達電流
+var p_axis := Vector3(0, 0, -1)
+var pA := 0.0
+var J0 := 1.0
+var ar0 := 1.0
+var sweep := 0.0
+var amps := 0.0
 var trim: Dictionary
 var rest_pitch: float
 var rest_y: float
@@ -78,9 +89,12 @@ func _init(data: Dictionary) -> void:
 		st.c = v3(o.c); st.n = v3(o.n); st.s = v3(o.s); st.r = v3(o.r)
 		st.AR = o.AR; st.kInd = o.kInd; st.a0 = o.a0; st.cm0 = o.cm0; st.stall = o.stall; st.cd0 = o.cd0
 		st.tau = o.tau; st.em = o.get("em", 0.0); st.mov = o.get("mov", false)
+		st.swing = o.get("swing", false); if st.swing: st.r0 = v3(o.r0)
 		strips.append(st)
 	wheels = data.wheels; hard = data.hard
-	for e in data.eng: eng_r.append(v3(e.r)); eng_om.append(0.0)
+	for e in data.eng:
+		eng_r.append(v3(e.r)); eng_om.append(0.0); eng_ok.append(true); eng_vi.append(0.0); eng_sw.append(0.0); eng_I.append(0.0)
+	p_axis = v3(data.pAxis); pA = data.pA; J0 = data.J0 if data.J0 != null else 1.0; ar0 = data.ar0
 	rng.randomize()
 	reset()
 
@@ -91,7 +105,8 @@ func reset(x := 0.0, z := 40.0, heading := 0.0) -> void:
 	on_ground = true; crashed = false; crash_info = ""; air_time = 0.0
 	alpha = 0.0; beta = 0.0; airspeed = 0.0; stalled = false; sep_w = 0.0
 	gear_k = 1.0; esc = 0.0; thrust = 0.0; eps_cl = 0.0; iP = 0.0; iR = 0.0; stab_active = false
-	for i in eng_om.size(): eng_om[i] = 0.0
+	for i in eng_om.size(): eng_om[i] = 0.0; eng_ok[i] = true; eng_vi[i] = 0.0; eng_sw[i] = 0.0
+	sweep = 0.0; amps = 0.0
 	surf.ail = trim.ail; surf.ele = trim.ele; surf.rud = trim.rud
 	for st in strips: st.sep = 1.0; st.al = 0.0
 	turb = [0.0, 0.0, 0.0, 0.0]
@@ -152,13 +167,16 @@ func aero(dt: float, thr: float) -> void:
 	airspeed = V
 	alpha = atan2(-vy, -vz) if V > 0.5 else 0.0
 	beta = atan2(vx, Vector2(vy, vz).length()) if V > 0.5 else 0.0
-	var Vf: float = max(0.0, -vz)
-	thrust = 0.0
-	# 噴射（涵道風扇）：推力＝質量流率×（噴流速度−空速），轉速有慣性
+	var Va := vb.dot(p_axis)
+	var Vf: float = max(0.0, Va)
+	var R: float = sp.prop.D / 2.0
+	var motor = sp.get("motor")
+	var Jp: float = motor.J if motor else 0.0
+	thrust = 0.0; amps = 0.0
 	var jet = sp.get("edf")
-	if jet:
-		for i in eng_r.size():
-			eng_om[i] += (thr * 1500.0 - eng_om[i]) * min(1.0, dt / 0.45)
+	for i in eng_r.size():
+		if jet:   # 噴射（涵道風扇）：推力＝質量流率×（噴流速度−空速），轉速有慣性，沒有滑流
+			eng_om[i] += ((thr if eng_ok[i] else 0.0) * 1500.0 - eng_om[i]) * min(1.0, dt / 0.45)
 			var nn := eng_om[i] / 1500.0
 			var T: float = jet.T0 * (nn * nn - nn * Vf / jet.Ve)
 			if T < 0: T *= 0.3
@@ -166,6 +184,21 @@ func aero(dt: float, thr: float) -> void:
 			_add(Vector3(0, 0, -T), eng_r[i])
 			var hz := -2.2e-5 * eng_om[i] * 3.0
 			M.x -= w.y * hz; M.y += w.x * hz
+			continue
+		var TQ := prop_aero(eng_om[i] / 6.2832, Va)
+		var Qm := motor_torque(thr, i)
+		eng_om[i] = max(0.0, eng_om[i] + (Qm - TQ.y) / Jp * dt)
+		var T2: float = TQ.x
+		thrust += T2; amps += eng_I[i]
+		_add(p_axis * T2, eng_r[i])
+		M -= p_axis * Qm                                   # 反扭力
+		M -= w.cross(p_axis * (Jp * eng_om[i]))             # 陀螺力矩
+		if T2 > 0 and V > 1.0:                              # P 因子
+			var kp: float = 0.35 * T2 * sp.prop.D / 2.0
+			M.y += kp * clamp(alpha, -0.6, 0.6); M.x += kp * clamp(beta, -0.6, 0.6)
+		eng_vi[i] = 0.5 * (-Vf + sqrt(Vf * Vf + 2.0 * T2 / (RHO * pA))) if T2 > 0 else 0.0
+		eng_sw[i] = 0.3 * 2.0 * max(0.0, TQ.y) / (RHO * pA * max(2.0, Vf + eng_vi[i]) * R * R) if T2 > 0 else 0.0
+	if sp.get("swing"): set_sweep(dt, V)
 	# 地面效應、下洗
 	var hb: float = max(0.05, agl + sp.wing.y) / sp.span
 	var g16: float = pow(16.0 * hb, 2)
@@ -177,6 +210,7 @@ func aero(dt: float, thr: float) -> void:
 	var ail_max: float = sp.ail.max; var ail_diff: float = sp.ail.diff
 	var tail_max: float = sp.tail.get("max", 0.0); var tail_ail: float = sp.tail.get("ail", 0.0)
 	var fin_max: float = sp.fin.max
+	var canard_max: float = sp.canard.max if sp.get("canard") else 0.0
 	for st in strips:
 		var r := st.r
 		var ux := vx + w.y * r.z - w.z * r.y
@@ -184,6 +218,19 @@ func aero(dt: float, thr: float) -> void:
 		var uz := vz + w.x * r.y - w.y * r.x
 		if st.kind == 0: uy += tp * r.x
 		elif st.kind == 1: uy += eps * max(0.0, -vz)
+		for e in eng_r.size():                               # 螺旋槳滑流吹過翼面
+			var vi := eng_vi[e]
+			if vi <= 0.05: continue
+			var er := eng_r[e]
+			var dz := r.z - er.z; var dy := r.y - er.y; var dx := r.x - er.x
+			var rad := Vector2(dx, dy).length()
+			var kk := 1.0 + dz / sqrt(dz * dz + R * R)
+			var Rs := R * sqrt((Vf + vi) / (Vf + kk * vi)) + 0.06 * dz
+			var wt := 1.0 - _smooth(rad, Rs * 0.75, Rs * 1.3)
+			if wt > 0:
+				uz -= kk * vi * wt * 0.9
+				var swr := eng_sw[e] * wt
+				ux -= swr * dy; uy += swr * dx
 		var c := st.c; var n := st.n
 		var vc := ux * c.x + uy * c.y + uz * c.z
 		var vn := ux * n.x + uy * n.y + uz * n.z
@@ -198,6 +245,7 @@ func aero(dt: float, thr: float) -> void:
 			de = (a * (ail_diff if a > 0 else 1.0) * ail_max - st.em * surf.ele) * D2R
 		elif st.kind == 1: de = (-surf.ele * tail_max - st.side * surf.ail * tail_ail) * D2R
 		elif st.kind == 2: de = -surf.rud * fin_max * D2R
+		else: de = surf.ele * canard_max * D2R
 		if st.mov: al += de; de = 0.0
 		var Re := Vs * st.ch / NU
 		var reK: float = clamp(log(Re / 130000.0), -1.2, 0.8)
@@ -244,6 +292,42 @@ func aero(dt: float, thr: float) -> void:
 		_add(Vector3(-k * ux * (0.9 * abs(ux) + 0.25 * V), -k * 0.8 * uy * (0.9 * abs(uy) + 0.2 * V), 0), r)
 	var mk: float = RHO * sp.fus.vol * 0.7 * -vz
 	M.y -= mk * vx; M.x -= mk * vy
+
+# 螺旋槳：n=轉/秒、Va=軸向空速 → (推力, 吸收扭力)
+func prop_aero(n: float, Va: float) -> Vector2:
+	var p: Dictionary = spec.prop
+	var D: float = p.D
+	var v: float = max(0.0, Va) / (J0 * D)
+	if p.get("fold", false) and n < 12.0: return Vector2.ZERO
+	var k: float = p.get("k", 1.0)
+	var T: float = k * 0.105 * RHO * pow(D, 4) * (n * n - 0.35 * n * v - 0.65 * v * v)
+	var Q: float = k * 0.043 * RHO * pow(D, 5) / TAU * (n * n + 0.2 * n * v - 0.95 * v * v)
+	if T < 0: T *= 0.18
+	if Q < 0: Q *= 0.3
+	return Vector2(T, Q)
+
+# 無刷馬達：電流＝（油門電壓−反電動勢）／內阻，電調不回充
+func motor_torque(thr: float, i: int) -> float:
+	var m: Dictionary = spec.motor
+	var Kt: float = 60.0 / (TAU * m.kv)
+	var I: float = ((thr if eng_ok[i] else 0.0) * m.volt - eng_om[i] * Kt) / m.R
+	if I < 0: I = 0.0
+	eng_I[i] = I if thr > 0.01 else 0.0
+	var fr: float = m.I0 * Kt if eng_om[i] > 1.0 else 0.0
+	return I * Kt - fr
+
+# F-14：依空速自動收放外翼，壓力中心跟著後移
+func set_sweep(dt: float, V: float) -> void:
+	var sw: Dictionary = spec.swing
+	var want: float = _smooth(V / spec.vref, sw.v0, sw.v1) * sw.max
+	sweep += clamp(want - sweep, -0.5 * dt, 0.5 * dt)
+	var c := cos(sweep); var s2 := sin(sweep)
+	var px: float = sw.px; var pz: float = sw.pz - cg.z
+	for o in strips:
+		if not o.swing: continue
+		var x: float = abs(o.r0.x) - px; var z: float = o.r0.z - pz
+		o.r.x = o.side * (px + x * c - z * s2); o.r.z = pz + (x * s2 + z * c)
+		o.AR = ar0 * (0.45 + 0.55 * c)
 
 # ---------- 自穩／輔助 → 舵面（-1..1，含微調）----------
 func control(dt: float, ctrl: Dictionary) -> void:

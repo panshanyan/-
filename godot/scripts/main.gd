@@ -1,4 +1,4 @@
-# Godot 版小樣品：F-104、同一套飛行物理與地形，用來和網頁版比較順暢度
+# Godot 版 RC 飛行模擬：15 架飛機、和網頁版同一套飛行物理與地形
 extends Node3D
 
 const PILOT := Vector3(16, 1.7, 0)            # 地面操作者位置（和網頁版相同）
@@ -10,8 +10,17 @@ var plane_tris := 0
 var buttons: Array[Button] = []
 var touch_n := 0
 var touch_last := ""
-var pivots := []                               # [節點, 轉軸, 類型, 左右]
-var gear: Node3D
+var anims: Array = []                          # 會動的零件：{n 節點, rest 原姿態, axis 轉軸, ail/ele/rud/sweep/gear 轉角係數, prop}
+var gear_hide: Array = []                       # 收起落架時隱藏
+var blades: Array = []                          # 高轉速時隱藏的槳葉
+var discs: Array = []                           # [材質, 最大不透明度] 高轉速時的模糊槳盤
+var flames: Array = []
+var spin := 0.0
+var planes: Array = []                          # data/planes.json 的機型清單
+var cats: Array = []
+var cat := "all"
+var cur := "f104"
+var size_m := 1.0                               # 飛機尺寸（翼展與機長取大者，公尺）
 var cam: Camera3D
 var cam_mode := 0                              # 0 追機、1 地面操作者
 var chase_pos := Vector3.ZERO
@@ -33,10 +42,10 @@ const RES := [1.0, 0.75, 0.5]
 const FPS := [0, 60, 30]
 
 func _ready() -> void:
-	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/f104.json"))
-	fm = FlightModel.new(data)
+	var pl: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/planes.json"))
+	planes = pl.planes; cats = pl.cats
 	_load_cfg()
-	_env(); _terrain(); _runway(); _trees(); _plane(); _camera(); _ui()
+	_env(); _terrain(); _runway(); _trees(); _camera(); _ui(); _plane(cur)
 	_apply_cfg()
 	_start_ground()
 	_enter_hangar()
@@ -46,6 +55,22 @@ func _ready() -> void:
 # 本機測試：起飛截圖、空中兩種視角截圖，印出狀態後結束（設定環境變數 RCGD_SHOT=輸出資料夾）
 func _autotest(dir: String) -> void:
 	await get_tree().create_timer(1.0).timeout
+	if OS.get_environment("RCGD_GALLERY") != "":     # 每架都拍展示頁、空中追機，並檢查舵面、螺旋槳會動
+		for p in planes:
+			_plane(p.key); orbit = Vector3(0.6, 0.25, 2.6 * size_m); idle_t = 0.0; _hangar_text()
+			await get_tree().create_timer(0.6).timeout
+			get_viewport().get_texture().get_image().save_png(dir + "/g_%s_hangar.png" % p.key)
+			mode = "fly"; ui.hg.visible = false; ui.fly.visible = true; _start_air(); cam_mode = 0
+			sticks[1].value = Vector2(0.6, 0.0)
+			await get_tree().create_timer(1.2).timeout
+			sticks[1].value = Vector2.ZERO
+			var moved := 0
+			for q in anims:
+				if not q.n.basis.is_equal_approx(q.rest): moved += 1
+			get_viewport().get_texture().get_image().save_png(dir + "/g_%s_air.png" % p.key)
+			print("%s：%.1f 萬面　動態零件 %d（正在轉動 %d）　空速 %.1f　高度 %.1f　%s" % [p.key, plane_tris / 10000.0, anims.size(), moved, fm.airspeed, fm.agl, fm.crash_info if fm.crashed else "正常"])
+			mode = "hangar"; ui.hg.visible = true; ui.fly.visible = false
+		get_tree().quit(); return
 	var box := AABB(); var first := true; var stack: Array = [plane]
 	while stack.size():
 		var c = stack.pop_back(); stack.append_array(c.get_children())
@@ -213,42 +238,72 @@ func ConeMesh(r: float, h: float, seg: int) -> Mesh:
 	var c := CylinderMesh.new(); c.top_radius = 0.0; c.bottom_radius = r; c.height = h; c.radial_segments = seg; c.rings = 1
 	return c
 
-# ---------- 飛機：網頁版匯出的 F-104（含國軍塗裝與舵面轉軸）----------
-func _plane() -> void:
-	var scene: PackedScene = load("res://models/f104_rc.glb")
+# ---------- 飛機：網頁版匯出的模型（含塗裝），會動的零件寫在節點 extras.anim ----------
+func _info(key: String) -> Dictionary:
+	for p in planes:
+		if p.key == key: return p
+	return planes[0]
+
+func _plane(key: String) -> void:
+	if not FileAccess.file_exists("res://data/%s.json" % key): key = "f104"
+	cur = key
+	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/%s.json" % key))
+	fm = FlightModel.new(data)
+	size_m = max(float(fm.spec.span), float(fm.spec.length))
+	if plane: plane.queue_free()
+	anims.clear(); gear_hide.clear(); blades.clear(); discs.clear(); flames.clear()
+	var scene: PackedScene = load("res://models/%s.glb" % key)
 	plane = scene.instantiate(); add_child(plane)
-	_find(plane)
+	var tris := 0
 	var stack: Array = [plane]
 	while stack.size():
 		var c = stack.pop_back(); stack.append_array(c.get_children())
+		if c.has_meta("extras"): _anim(c, c.get_meta("extras").get("anim", {}))
 		if c is MeshInstance3D and c.mesh:
 			for i in c.mesh.get_surface_count():
-				var a: Array = c.mesh.surface_get_arrays(i)
-				plane_tris += (a[Mesh.ARRAY_INDEX].size() if a[Mesh.ARRAY_INDEX] else a[Mesh.ARRAY_VERTEX].size()) / 3
+				if c.mesh is ArrayMesh:
+					var n: int = c.mesh.surface_get_array_index_len(i)
+					tris += (n if n > 0 else c.mesh.surface_get_array_len(i)) / 3
 				var m = c.mesh.surface_get_material(i)
 				if m is StandardMaterial3D and m.metallic > 0.5 and m.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED:
 					m.metallic = 0.3; m.roughness = max(m.roughness, 0.5)
+	plane_tris = tris
+	if ui.has("hgname"): _hangar_text()
+	_start_ground()
 
-func _find(n: Node) -> void:
-	for c in n.get_children():
-		var nm := String(c.name)
-		if c.has_meta("extras") and c.get_meta("extras").has("axis"):
-			var ex: Dictionary = c.get_meta("extras")
-			pivots.append([c, Vector3(ex.axis[0], ex.axis[1], ex.axis[2]).normalized(), nm.substr(0, 3), ex.get("side", 1)])
-		elif nm == "gear": gear = c
-		_find(c)
+func _anim(n: Node3D, a: Dictionary) -> void:
+	if a.is_empty(): return
+	if a.has("axis"):
+		var ax := Vector3(a.axis[0], a.axis[1], a.axis[2])
+		if ax.length() > 0.5:
+			anims.append({"n": n, "rest": n.basis, "axis": ax.normalized(), "ail": float(a.get("ail", 0)), "ele": float(a.get("ele", 0)), "rud": float(a.get("rud", 0)),
+				"sweep": float(a.get("sweep", 0)), "gear": float(a.get("gear", 0)), "prop": float(a.get("prop", 0))})
+	if a.get("gearHide", 0): gear_hide.append(n)
+	if a.get("blades", 0): blades.append(n)
+	if a.get("flame", 0): flames.append(n); n.visible = false
+	if a.has("disc") and n is MeshInstance3D:
+		for i in n.mesh.get_surface_count():
+			var m = n.mesh.surface_get_material(i)
+			if m is BaseMaterial3D:
+				m = m.duplicate(); m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; m.cull_mode = BaseMaterial3D.CULL_DISABLED
+				n.set_surface_override_material(i, m); discs.append([m, float(a.disc)])
 
-func _update_plane() -> void:
+func _update_plane(dt := 0.0) -> void:
 	plane.global_transform = Transform3D(Basis(fm.q), fm.pos)
 	var s := fm.surf
-	for p in pivots:
-		var ang := 0.0
-		match p[2]:
-			"ail": ang = -p[3] * s.ail * 20.0
-			"sta": ang = -s.ele * 18.0
-			"rud": ang = s.rud * 25.0
-		p[0].quaternion = Quaternion(p[1], deg_to_rad(ang))
-	if gear: gear.visible = fm.gear_k > 0.5
+	var ail: float = s.ail - fm.trim.ail; var ele: float = s.ele - fm.trim.ele; var rud: float = s.rud - fm.trim.rud
+	var om := 0.0
+	for o in fm.eng_om: om += o
+	om = 0.0 if fm.crashed or fm.eng_om.is_empty() else om / fm.eng_om.size()
+	spin = fmod(spin + min(om, 40.0) * dt, TAU)            # 高轉速時改用模糊槳盤
+	for p in anims:
+		var ang: float = p.ail * ail + p.ele * ele + p.rud * rud + p.sweep * fm.sweep + p.gear * (1.0 - fm.gear_k) + p.prop * spin
+		p.n.basis = p.rest * Basis(p.axis, ang)
+	for n in gear_hide: n.visible = fm.gear_k > 0.04
+	for n in blades: n.visible = om < 45.0
+	for d in discs: d[0].albedo_color.a = clamp((om - 20.0) / 60.0, 0.0, d[1])
+	var f: float = max(0.0, (om / 1500.0 - 0.8) / 0.2)
+	for n in flames: n.visible = f > 0.05
 
 # ---------- 相機 ----------
 func _camera() -> void:
@@ -262,7 +317,7 @@ func _process(dt: float) -> void:
 	if mode == "hangar":
 		idle_t += dt
 		if idle_t > 3.0: orbit.x += dt * 0.25           # 沒操作時慢慢自動旋轉
-		var c := p + Vector3(0, 0.18, 0)
+		var c := p + Vector3(0, 0.12 * size_m, 0)
 		cam.fov = 45.0
 		cam.global_position = c + Vector3(sin(orbit.x) * cos(orbit.y), sin(orbit.y), cos(orbit.x) * cos(orbit.y)) * orbit.z
 		cam.look_at(c, Vector3.UP)
@@ -273,12 +328,13 @@ func _process(dt: float) -> void:
 		# 追機：固定距離跟在機尾，只有方向平滑轉動（不會越飛越落後）
 		fwd = fwd.normalized()
 		chase_pos = chase_pos.lerp(fwd, 1.0 - exp(-dt * 3.0)).normalized() if chase_pos != Vector3.ZERO else fwd
-		cam.global_position = p - chase_pos * 4.2 + Vector3(0, 1.3, 0); cam.fov = 60.0
+		var cd := 1.2 + size_m * 1.6
+		cam.global_position = p - chase_pos * cd + Vector3(0, cd * 0.3, 0); cam.fov = 60.0
 		cam.look_at(p + Vector3(0, 0.3, 0), Vector3.UP)
 	else:
 		cam.global_position = PILOT
 		var d := PILOT.distance_to(p)
-		cam.fov = clamp(rad_to_deg(2.0 * atan(6.0 / max(d, 1.0))) * 1.0, 18.0, 60.0)
+		cam.fov = clamp(rad_to_deg(2.0 * atan(6.0 * size_m / max(d, 1.0))), 18.0, 60.0)
 		cam.look_at(p, Vector3.UP)
 	_hud()
 
@@ -295,7 +351,7 @@ func _physics_process(dt: float) -> void:
 	if fm.crashed:
 		crash_t += dt
 		if crash_t > 2.5: _start_ground()
-	_update_plane()
+	_update_plane(dt)
 
 func _start_ground() -> void:
 	fm.reset(0, 40, 0); thr = 0.0; sticks_reset(0.0); crash_t = 0.0; chase_pos = Vector3.ZERO
@@ -357,11 +413,20 @@ func _ui() -> void:
 	_button(bar, "機庫", _enter_hangar)
 	# 展示頁
 	var hg := Control.new(); hg.set_anchors_preset(Control.PRESET_FULL_RECT); hg.mouse_filter = Control.MOUSE_FILTER_IGNORE; root.add_child(hg); ui.hg = hg
-	var box := VBoxContainer.new(); box.position = Vector2(36, 110); hg.add_child(box)
-	_label(box, 54).text = "F-104 星式"
-	var d := _label(box, 21); d.text = "翼展 60 公分的「有人飛彈」，翼負荷最高、慢了就掉。\n機模：FlightGear F-104S（Megaf，GPL v2）　塗裝：國軍風格"
-	ui.hgstat = _label(box, 19)
-	var hint := _label(hg, 19); hint.text = "拖曳旋轉　兩指縮放"; _place(hint, Vector2(0.5, 1), Vector2(-90, -60))
+	var tabs := HBoxContainer.new(); tabs.position = Vector2(36, 66); tabs.add_theme_constant_override("separation", 8); hg.add_child(tabs)
+	ui.tabs = []
+	for c in cats:
+		var k: String = c[0]
+		ui.tabs.append([k, _button(tabs, c[1], func(): _set_cat(k), 19)])
+	var box := VBoxContainer.new(); box.position = Vector2(36, 136); hg.add_child(box)
+	ui.hgname = _label(box, 50)
+	ui.hgdesc = _label(box, 20); ui.hgdesc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; ui.hgdesc.custom_minimum_size = Vector2(470, 0)
+	ui.hgspec = _label(box, 20)
+	ui.hgstat = _label(box, 17)
+	var prev := _button(hg, "  ◀  ", func(): _step(-1), 30); _place(prev, Vector2(0.5, 1), Vector2(-250, -120))
+	var nxt := _button(hg, "  ▶  ", func(): _step(1), 30); _place(nxt, Vector2(0.5, 1), Vector2(150, -120))
+	ui.hgidx = _label(hg, 22); _place(ui.hgidx, Vector2(0.5, 1), Vector2(-40, -105))
+	var hint := _label(hg, 19); hint.text = "拖曳旋轉　兩指縮放"; _place(hint, Vector2(0.5, 1), Vector2(-90, -40))
 	var go := _button(hg, "開始飛行", _start_flight, 30, true); _place(go, Vector2(1, 1), Vector2(-300, -120)); ui.go = go
 	var sb := _button(hg, "設定", func(): ui.set.visible = true); _place(sb, Vector2(0, 1), Vector2(36, -100))
 	# 效能數字（兩個畫面都顯示）
@@ -389,17 +454,53 @@ func _apply_cfg() -> void:
 		ui.b_res.text = "解析度：%d%%" % int(RES[cfg.res] * 100)
 		ui.b_sh.text = "陰影：" + ("開" if cfg.shadow == 1 else "關")
 		ui.b_fps.text = "幀率上限：" + ["自動（跟螢幕）", "60", "30"][cfg.fps]
+	_save_cfg()
+
+func _save_cfg() -> void:
 	var f := ConfigFile.new()
 	for k in cfg: f.set_value("cfg", k, cfg[k])
+	f.set_value("cfg", "plane", cur); f.set_value("cfg", "cat", cat)
 	f.save("user://settings.cfg")
 
 func _load_cfg() -> void:
 	var f := ConfigFile.new()
 	if f.load("user://settings.cfg") == OK:
 		for k in cfg: cfg[k] = int(f.get_value("cfg", k, cfg[k]))
+		cur = str(f.get_value("cfg", "plane", cur)); cat = str(f.get_value("cfg", "cat", cat))
+
+func _list() -> Array:
+	return planes.filter(func(p): return cat == "all" or p.cat == cat)
+
+func _step(d: int) -> void:
+	var L := _list()
+	var i := 0
+	for k in L.size():
+		if L[k].key == cur: i = k
+	_plane(L[(i + d + L.size()) % L.size()].key); idle_t = 0.0
+	orbit.z = 2.6 * size_m; _save_cfg()
+
+func _set_cat(k: String) -> void:
+	cat = k
+	var L := _list()
+	if not L.any(func(p): return p.key == cur): _plane(L[0].key); orbit.z = 2.6 * size_m
+	_hangar_text(); _save_cfg()
+
+func _hangar_text() -> void:
+	var p := _info(cur)
+	var L := _list()
+	var lvl: String = "入門" if p.easy >= 80 else ("中級" if p.easy >= 55 else ("進階" if p.easy >= 30 else "高手"))
+	ui.hgname.text = p.name
+	ui.hgdesc.text = p.desc
+	ui.hgspec.text = "難度：%s　靈活度 %d　極速約 %d km/h\n翼展 %d cm　機長 %d cm　重 %.1f kg　%s" % [lvl, p.agile, round(p.vmax * 3.6), round(p.span * 100), round(p.length * 100), p.mass, ("噴射 ×%d" % p.engines) if p.jet else ("螺旋槳 ×%d" % p.engines)]
+	var idx := 0
+	for k in L.size():
+		if L[k].key == cur: idx = k
+	ui.hgidx.text = "%d / %d" % [idx + 1, L.size()]
+	for t in ui.tabs:
+		t[1].modulate = Color(1, 0.62, 0.25) if t[0] == cat else Color(1, 1, 1)
 
 func _enter_hangar() -> void:
-	mode = "hangar"; _start_ground()
+	mode = "hangar"; _start_ground(); _hangar_text()
 	ui.hg.visible = true; ui.fly.visible = false; idle_t = 0.0
 	_apply_cfg()
 
@@ -429,13 +530,13 @@ func _hangar_input(e: InputEvent) -> void:
 		touches[e.index] = e.position; idle_t = 0.0
 		if touches.size() >= 2:
 			var k: Array = touches.values(); var dd: float = (k[0] - k[1]).length()
-			if pinch0 > 0: orbit.z = clamp(orbit.z * pinch0 / dd, 0.7, 7.0)
+			if pinch0 > 0: orbit.z = clamp(orbit.z * pinch0 / dd, 0.6 * size_m, 6.0 * size_m)
 			pinch0 = dd
 		else:
 			orbit.x -= e.relative.x * 0.008; orbit.y = clamp(orbit.y + e.relative.y * 0.006, -0.15, 1.3)
 	elif e is InputEventMouseButton and e.pressed:
-		if e.button_index == MOUSE_BUTTON_WHEEL_UP: orbit.z = max(0.7, orbit.z * 0.9)
-		elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN: orbit.z = min(7.0, orbit.z * 1.1)
+		if e.button_index == MOUSE_BUTTON_WHEEL_UP: orbit.z = max(0.6 * size_m, orbit.z * 0.9)
+		elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN: orbit.z = min(6.0 * size_m, orbit.z * 1.1)
 
 var _acc := 0.0
 var _frames := 0
@@ -450,10 +551,10 @@ func _hud() -> void:
 		var tris := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
 		_shown = "%d fps　最慢 %.1f ms　繪製 %d 次　%.1f 萬面　GPU：%s" % [round(_frames / _acc), _worst * 1000.0, calls, tris / 10000.0, RenderingServer.get_video_adapter_name()]
 		_acc = 0.0; _frames = 0; _worst = 0.0
-	_shown_touch = "　觸控 %d 次 %s" % [touch_n, touch_last]
+	_shown_touch = "觸控 %d 次 %s" % [touch_n, touch_last]
 	if mode == "hangar":
-		ui.info.text = _shown + _shown_touch
-		ui.hgstat.text = "精細度：最高（完整模型 %.1f 萬面）" % (plane_tris / 10000.0)
+		ui.info.text = _shown + "\n" + _shown_touch
+		ui.hgstat.text = "展示用完整模型 %.1f 萬面" % (plane_tris / 10000.0)
 		return
-	ui.info.text = "%s%s\n空速 %d km/h　高度 %d m　油門 %d%%　精細度 %s" % [_shown, _shown_touch, round(fm.airspeed * 3.6), round(fm.agl), round(thr * 100), LOD_NAMES[cfg.lod]]
+	ui.info.text = "%s\n%s　空速 %d km/h　高度 %d m　油門 %d%%　精細度 %s" % [_shown, _shown_touch, round(fm.airspeed * 3.6), round(fm.agl), round(thr * 100), LOD_NAMES[cfg.lod]]
 	ui.msg.text = ("墜機：" + fm.crash_info) if fm.crashed else ("失速！" if fm.stalled else "")
