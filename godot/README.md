@@ -5,6 +5,6 @@
 飛機精細度用 Godot 匯入時自動產生的減面版本（LOD）：「最高」永遠用完整模型，「高／中／低」在飛機離得越遠時越早換成簡化版。改了介面文字後執行 `tools/godot_font.sh` 重新產生字型。
 
 - `scripts/flight_model.gd`：網頁版 `web/physics.js` 的 GDScript 版本；參數與氣動分段由 `node tools/export_spec.mjs f104` 匯出到 `data/`
-- `models/f104_rc.glb`：從網頁版匯出（含國軍塗裝、舵面轉軸）
+- `models/f104_rc.glb`：FlightGear F-104 的完整原始模型（約 105 萬面，網頁版用的是簡化到 6 萬面的版本），套用網頁版的國軍塗裝與舵面轉軸後匯出
 - `tests/compare.gd`：和網頁版逐秒比對飛行結果（`godot --headless --path godot -s tests/compare.gd`）
 - 推上 `rc-sim` 分支且改到 `godot/` 時，GitHub Actions 會編出 `RCFlightSim-Godot-vN.apk`（Release 標籤 `godot-vN`），App ID 與原版不同，可同時安裝

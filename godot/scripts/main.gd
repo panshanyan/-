@@ -66,7 +66,14 @@ func _autotest(dir: String) -> void:
 	await get_tree().create_timer(1.0).timeout
 	get_viewport().get_texture().get_image().save_png(dir + "/hangar_close.png")
 	print("hangar ", _shown)
-	_start_flight()
+	# 用真正的觸控事件按「開始飛行」（手機上就是這樣按的）
+	var gb: Button = ui.go
+	var at := gb.get_global_rect().get_center()
+	for pressed in [true, false]:
+		var ev := InputEventScreenTouch.new(); ev.index = 0; ev.position = at; ev.pressed = pressed
+		Input.parse_input_event(ev); await get_tree().process_frame; await get_tree().process_frame
+	print("觸控按開始飛行 → 模式 ", mode)
+	if mode != "fly": _start_flight()
 	thr = 1.0; sticks_reset(1.0)
 	await get_tree().create_timer(5.0).timeout
 	get_viewport().get_texture().get_image().save_png(dir + "/takeoff.png")
@@ -349,7 +356,7 @@ func _ui() -> void:
 	var d := _label(box, 21); d.text = "翼展 60 公分的「有人飛彈」，翼負荷最高、慢了就掉。\n機模：FlightGear F-104S（Megaf，GPL v2）　塗裝：國軍風格"
 	ui.hgstat = _label(box, 19)
 	var hint := _label(hg, 19); hint.text = "拖曳旋轉　兩指縮放"; _place(hint, Vector2(0.5, 1), Vector2(-90, -60))
-	var go := _button(hg, "開始飛行", _start_flight, 30, true); _place(go, Vector2(1, 1), Vector2(-300, -120))
+	var go := _button(hg, "開始飛行", _start_flight, 30, true); _place(go, Vector2(1, 1), Vector2(-300, -120)); ui.go = go
 	var sb := _button(hg, "設定", func(): ui.set.visible = true); _place(sb, Vector2(0, 1), Vector2(36, -100))
 	# 效能數字（兩個畫面都顯示）
 	ui.info = _label(root, 19); ui.info.position = Vector2(16, 10)
