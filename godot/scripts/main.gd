@@ -6,6 +6,7 @@ const SUN_DIR := Vector3(-0.45, 0.72, 0.53)
 
 var fm: FlightModel
 var plane: Node3D
+var plane_tris := 0
 var pivots := []                               # [節點, 轉軸, 類型, 左右]
 var gear: Node3D
 var cam: Camera3D
@@ -17,12 +18,25 @@ var crash_t := 0.0
 var ui: Dictionary = {}
 var sticks: Array = []
 var keys := {"thr": 0.0}
+var mode := "hangar"                           # hangar 展示頁、fly 飛行
+var orbit := Vector3(0.6, 0.25, 2.6)           # 展示頁相機：水平角、仰角、距離
+var idle_t := 0.0
+var touches := {}
+var pinch0 := 0.0
+var cfg := {"lod": 1, "res": 0, "shadow": 1, "fps": 0}
+const LOD_NAMES := ["最高", "高", "中", "低"]
+const LOD_TH := [0.0, 1.0, 4.0, 12.0]       # Godot 自動減面門檻（像素）：0＝永遠完整
+const RES := [1.0, 0.75, 0.5]
+const FPS := [0, 60, 30]
 
 func _ready() -> void:
 	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/f104.json"))
 	fm = FlightModel.new(data)
+	_load_cfg()
 	_env(); _terrain(); _runway(); _trees(); _plane(); _camera(); _ui()
+	_apply_cfg()
 	_start_ground()
+	_enter_hangar()
 	var shot := OS.get_environment("RCGD_SHOT")
 	if shot != "": _autotest(shot)
 
@@ -35,6 +49,24 @@ func _autotest(dir: String) -> void:
 		if c is MeshInstance3D:
 			var b: AABB = c.global_transform * c.get_aabb(); box = b if first else box.merge(b); first = false
 	print("plane AABB ", box, " plane pos ", plane.global_position)
+	await get_tree().create_timer(1.5).timeout
+	get_viewport().get_texture().get_image().save_png(dir + "/hangar.png")
+	if OS.get_environment("RCGD_DEBUG") != "":
+		plane.visible = false; await get_tree().create_timer(0.3).timeout
+		get_viewport().get_texture().get_image().save_png(dir + "/hangar_noplane.png"); plane.visible = true
+		var st2: Array = [plane]
+		while st2.size():
+			var c = st2.pop_back(); st2.append_array(c.get_children())
+			if c is MeshInstance3D:
+				var bb: AABB = c.global_transform * c.get_aabb()
+				for i in c.mesh.get_surface_count():
+					var m = c.mesh.surface_get_material(i)
+					print("mesh ", c.name, " size ", bb.size, " mat ", m.resource_name if m else "-", " ", m.get_class() if m else "", " metal ", m.metallic if m is BaseMaterial3D else -1, " color ", m.albedo_color if m is BaseMaterial3D else "")
+	orbit = Vector3(2.4, 0.15, 1.3); idle_t = 0.0
+	await get_tree().create_timer(1.0).timeout
+	get_viewport().get_texture().get_image().save_png(dir + "/hangar_close.png")
+	print("hangar ", _shown)
+	_start_flight()
 	thr = 1.0; sticks_reset(1.0)
 	await get_tree().create_timer(5.0).timeout
 	get_viewport().get_texture().get_image().save_png(dir + "/takeoff.png")
@@ -46,6 +78,15 @@ func _autotest(dir: String) -> void:
 	await get_tree().create_timer(1.5).timeout
 	get_viewport().get_texture().get_image().save_png(dir + "/air_ground.png")
 	print("air ", fm.airspeed, " ", fm.agl, " ", fm.crash_info, " | ", _shown)
+	for lv in [0, 3]:
+		cfg.lod = lv; _apply_cfg()
+		await get_tree().create_timer(0.8).timeout
+		plane.visible = false; await get_tree().process_frame; await get_tree().process_frame
+		var without := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+		plane.visible = true; await get_tree().process_frame; await get_tree().process_frame
+		var with := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+		print("精細度 ", LOD_NAMES[lv], "：飛機在 %d m 外，畫了 %d 面" % [int(PILOT.distance_to(fm.pos)), with - without])
+	cfg.lod = 1; _apply_cfg()
 	get_tree().quit()
 
 # ---------- 天空、光、霧 ----------
@@ -117,7 +158,7 @@ func _runway() -> void:
 			img.set_pixel(xx, y, Color(g, g, g * 1.02))
 	var white := Color(0.92, 0.92, 0.9)
 	img.fill_rect(Rect2i(6, 0, 6, 2240), white); img.fill_rect(Rect2i(228, 0, 6, 2240), white)
-	for y in range(80, 2160, 120): img.fill_rect(Rect2i(116, y, 8, 64), white)
+	for y in range(80, 2160, 120): img.fill_rect(Rect2i(119, y, 2, 48), Color(0.8, 0.8, 0.78))
 	for s in [0, 1]:
 		var y0 := 30 if s == 0 else 2240 - 30 - 90
 		for b in 8: img.fill_rect(Rect2i(24 + b * 25, y0, 14, 90), white)
@@ -167,6 +208,16 @@ func _plane() -> void:
 	var scene: PackedScene = load("res://models/f104_rc.glb")
 	plane = scene.instantiate(); add_child(plane)
 	_find(plane)
+	var stack: Array = [plane]
+	while stack.size():
+		var c = stack.pop_back(); stack.append_array(c.get_children())
+		if c is MeshInstance3D and c.mesh:
+			for i in c.mesh.get_surface_count():
+				var a: Array = c.mesh.surface_get_arrays(i)
+				plane_tris += (a[Mesh.ARRAY_INDEX].size() if a[Mesh.ARRAY_INDEX] else a[Mesh.ARRAY_VERTEX].size()) / 3
+				var m = c.mesh.surface_get_material(i)
+				if m is StandardMaterial3D and m.metallic > 0.5 and m.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED:
+					m.metallic = 0.3; m.roughness = max(m.roughness, 0.5)
 
 func _find(n: Node) -> void:
 	for c in n.get_children():
@@ -198,6 +249,14 @@ func _camera() -> void:
 func _process(dt: float) -> void:
 	var t := plane.get_global_transform_interpolated()
 	var p := t.origin
+	if mode == "hangar":
+		idle_t += dt
+		if idle_t > 3.0: orbit.x += dt * 0.25           # 沒操作時慢慢自動旋轉
+		var c := p + Vector3(0, 0.18, 0)
+		cam.fov = 45.0
+		cam.global_position = c + Vector3(sin(orbit.x) * cos(orbit.y), sin(orbit.y), cos(orbit.x) * cos(orbit.y)) * orbit.z
+		cam.look_at(c, Vector3.UP)
+		_hud(); return
 	if cam_mode == 0:
 		var fwd := -t.basis.z; fwd.y = 0
 		if fwd.length() < 0.1: fwd = Vector3(0, 0, -1)
@@ -215,6 +274,7 @@ func _process(dt: float) -> void:
 
 # ---------- 物理（每秒 120 次，畫面用插值補到螢幕更新率）----------
 func _physics_process(dt: float) -> void:
+	if mode == "hangar": return
 	var L: Vector2 = sticks[0].value; var R: Vector2 = sticks[1].value
 	var kb := Input.get_vector("ui_left", "ui_right", "ui_down", "ui_up")
 	if Input.is_key_pressed(KEY_W): thr = min(1.0, thr + dt * 0.6)
@@ -244,48 +304,114 @@ func _start_air() -> void:
 func sticks_reset(t: float) -> void:
 	if sticks.size(): sticks[0].set_throttle(t)
 
-# ---------- 介面：搖桿、按鈕、效能顯示 ----------
+# ---------- 介面：展示頁、飛行畫面、設定 ----------
+func _label(parent: Node, size: int, outline := true) -> Label:
+	var l := Label.new(); l.add_theme_font_size_override("font_size", size)
+	if outline: l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.75)); l.add_theme_constant_override("outline_size", 6)
+	parent.add_child(l); return l
+
+func _button(parent: Node, t: String, f: Callable, size := 22, accent := false) -> Button:
+	var b := Button.new(); b.text = t; b.add_theme_font_size_override("font_size", size); b.custom_minimum_size = Vector2(0, 52); b.focus_mode = Control.FOCUS_NONE
+	if accent:
+		var sb := StyleBoxFlat.new(); sb.bg_color = Color(1.0, 0.45, 0.12); sb.set_corner_radius_all(14); sb.content_margin_left = 34; sb.content_margin_right = 34
+		b.add_theme_stylebox_override("normal", sb); b.add_theme_stylebox_override("hover", sb); b.add_theme_stylebox_override("pressed", sb)
+		b.custom_minimum_size = Vector2(0, 72)
+	b.pressed.connect(f); parent.add_child(b); return b
+
+# 依螢幕比例定位（anchor 0..1）再加上像素位移
+func _place(c: Control, anchor: Vector2, off: Vector2) -> void:
+	c.anchor_left = anchor.x; c.anchor_right = anchor.x; c.anchor_top = anchor.y; c.anchor_bottom = anchor.y
+	c.offset_left = off.x; c.offset_top = off.y
+	c.offset_right = off.x + c.get_combined_minimum_size().x; c.offset_bottom = off.y + c.get_combined_minimum_size().y
+
 func _ui() -> void:
 	var layer := CanvasLayer.new(); add_child(layer)
 	var root := Control.new(); root.set_anchors_preset(Control.PRESET_FULL_RECT); root.mouse_filter = Control.MOUSE_FILTER_IGNORE; layer.add_child(root)
+	# 飛行畫面
+	var fly := Control.new(); fly.set_anchors_preset(Control.PRESET_FULL_RECT); fly.mouse_filter = Control.MOUSE_FILTER_IGNORE; root.add_child(fly); ui.fly = fly
 	for side in [0, 1]:
-		var s := TouchStick.new(); s.left = side == 0; s.throttle = side == 0
-		s.set_anchors_preset(Control.PRESET_FULL_RECT); s.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		root.add_child(s); sticks.append(s)
-	var info := Label.new(); info.position = Vector2(16, 12); info.add_theme_font_size_override("font_size", 22)
-	info.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8)); info.add_theme_constant_override("outline_size", 6)
-	root.add_child(info); ui.info = info
-	var msg := Label.new(); msg.set_anchors_preset(Control.PRESET_CENTER_TOP); msg.position.y = 90; msg.add_theme_font_size_override("font_size", 34)
-	msg.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8)); msg.add_theme_constant_override("outline_size", 8); root.add_child(msg); ui.msg = msg
+		var st := TouchStick.new(); st.left = side == 0; st.throttle = side == 0
+		st.set_anchors_preset(Control.PRESET_FULL_RECT); st.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		fly.add_child(st); sticks.append(st)
+	var msg := _label(fly, 34); msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; msg.anchor_left = 0; msg.anchor_right = 1; msg.offset_top = 90; ui.msg = msg
 	var bar := HBoxContainer.new(); bar.set_anchors_preset(Control.PRESET_TOP_RIGHT); bar.position = Vector2(-10, 10); bar.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	bar.add_theme_constant_override("separation", 8); root.add_child(bar)
-	var btn := func(t: String, f: Callable) -> Button:
-		var b := Button.new(); b.text = t; b.add_theme_font_size_override("font_size", 22); b.custom_minimum_size = Vector2(0, 52); b.focus_mode = Control.FOCUS_NONE
-		b.pressed.connect(f); bar.add_child(b); return b
-	ui.res = btn.call("解析度 100%", _cycle_res)
-	ui.sh = btn.call("陰影 開", _toggle_shadow)
-	ui.fps = btn.call("幀率 自動", _cycle_fps)
-	ui.cam = btn.call("視角 追機", func(): cam_mode = 1 - cam_mode; ui.cam.text = "視角 " + ("地面" if cam_mode == 1 else "追機"))
-	ui.stab = btn.call("自穩 開", func(): stab = not stab; ui.stab.text = "自穩 " + ("開" if stab else "關"))
-	btn.call("空中", _start_air)
-	btn.call("重置", _start_ground)
+	bar.add_theme_constant_override("separation", 8); fly.add_child(bar)
+	ui.cam = _button(bar, "視角 追機", func(): cam_mode = 1 - cam_mode; ui.cam.text = "視角 " + ("地面" if cam_mode == 1 else "追機"))
+	ui.stab = _button(bar, "自穩 開", func(): stab = not stab; ui.stab.text = "自穩 " + ("開" if stab else "關"))
+	_button(bar, "空中", _start_air)
+	_button(bar, "重置", _start_ground)
+	_button(bar, "設定", func(): ui.set.visible = true)
+	_button(bar, "機庫", _enter_hangar)
+	# 展示頁
+	var hg := Control.new(); hg.set_anchors_preset(Control.PRESET_FULL_RECT); hg.mouse_filter = Control.MOUSE_FILTER_IGNORE; root.add_child(hg); ui.hg = hg
+	var box := VBoxContainer.new(); box.position = Vector2(36, 110); hg.add_child(box)
+	_label(box, 54).text = "F-104 星式"
+	var d := _label(box, 21); d.text = "翼展 60 公分的「有人飛彈」，翼負荷最高、慢了就掉。\n機模：FlightGear F-104S（Megaf，GPL v2）　塗裝：國軍風格"
+	ui.hgstat = _label(box, 19)
+	var hint := _label(hg, 19); hint.text = "拖曳旋轉　兩指縮放"; _place(hint, Vector2(0.5, 1), Vector2(-90, -60))
+	var go := _button(hg, "開始飛行", _start_flight, 30, true); _place(go, Vector2(1, 1), Vector2(-300, -120))
+	var sb := _button(hg, "設定", func(): ui.set.visible = true); _place(sb, Vector2(0, 1), Vector2(36, -100))
+	# 效能數字（兩個畫面都顯示）
+	ui.info = _label(root, 19); ui.info.position = Vector2(16, 10)
+	# 設定面板
+	var pc := PanelContainer.new(); pc.set_anchors_preset(Control.PRESET_CENTER); pc.visible = false; root.add_child(pc); ui.set = pc
+	var ps := StyleBoxFlat.new(); ps.bg_color = Color(0.06, 0.09, 0.13, 0.94); ps.set_corner_radius_all(18); ps.set_content_margin_all(26); pc.add_theme_stylebox_override("panel", ps)
+	var v := VBoxContainer.new(); v.add_theme_constant_override("separation", 12); pc.add_child(v)
+	_label(v, 30, false).text = "設定"
+	ui.b_lod = _button(v, "", func(): cfg.lod = (cfg.lod + 1) % 4; _apply_cfg())
+	ui.b_res = _button(v, "", func(): cfg.res = (cfg.res + 1) % 3; _apply_cfg())
+	ui.b_sh = _button(v, "", func(): cfg.shadow = 1 - cfg.shadow; _apply_cfg())
+	ui.b_fps = _button(v, "", func(): cfg.fps = (cfg.fps + 1) % 3; _apply_cfg())
+	var tip := _label(v, 16, false); tip.text = "飛機精細度：飛機離得遠、只剩一小點時自動改用簡化模型；\n「最高」永遠用完整模型。展示頁固定用最高。"
+	_button(v, "完成", func(): ui.set.visible = false)
+	pc.position = -pc.get_combined_minimum_size() / 2
 
-var res_i := 0
-func _cycle_res() -> void:
-	res_i = (res_i + 1) % 3
-	var sc: float = [1.0, 0.75, 0.5][res_i]
-	get_viewport().scaling_3d_scale = sc
-	ui.res.text = "解析度 %d%%" % int(sc * 100)
+func _apply_cfg() -> void:
+	get_viewport().scaling_3d_scale = RES[cfg.res]
+	var sun: DirectionalLight3D = get_node("Sun"); sun.shadow_enabled = cfg.shadow == 1
+	Engine.max_fps = FPS[cfg.fps]
+	get_viewport().mesh_lod_threshold = 0.0 if mode == "hangar" else LOD_TH[cfg.lod]
+	if ui.has("b_lod"):
+		ui.b_lod.text = "飛機精細度：" + LOD_NAMES[cfg.lod]
+		ui.b_res.text = "解析度：%d%%" % int(RES[cfg.res] * 100)
+		ui.b_sh.text = "陰影：" + ("開" if cfg.shadow == 1 else "關")
+		ui.b_fps.text = "幀率上限：" + ["自動（跟螢幕）", "60", "30"][cfg.fps]
+	var f := ConfigFile.new()
+	for k in cfg: f.set_value("cfg", k, cfg[k])
+	f.save("user://settings.cfg")
 
-func _toggle_shadow() -> void:
-	var sun: DirectionalLight3D = get_node("Sun"); sun.shadow_enabled = not sun.shadow_enabled
-	ui.sh.text = "陰影 " + ("開" if sun.shadow_enabled else "關")
+func _load_cfg() -> void:
+	var f := ConfigFile.new()
+	if f.load("user://settings.cfg") == OK:
+		for k in cfg: cfg[k] = int(f.get_value("cfg", k, cfg[k]))
 
-var fps_i := 0
-func _cycle_fps() -> void:
-	fps_i = (fps_i + 1) % 3
-	Engine.max_fps = [0, 60, 30][fps_i]
-	ui.fps.text = "幀率 " + ["自動", "60", "30"][fps_i]
+func _enter_hangar() -> void:
+	mode = "hangar"; _start_ground()
+	ui.hg.visible = true; ui.fly.visible = false; idle_t = 0.0
+	_apply_cfg()
+
+func _start_flight() -> void:
+	mode = "fly"; ui.hg.visible = false; ui.fly.visible = true
+	_apply_cfg(); _start_ground()
+
+# 展示頁：一指拖曳旋轉、兩指縮放、滑鼠滾輪縮放
+func _unhandled_input(e: InputEvent) -> void:
+	if mode != "hangar" or ui.set.visible: return
+	if e is InputEventScreenTouch:
+		if e.pressed: touches[e.index] = e.position
+		else: touches.erase(e.index)
+		pinch0 = 0.0
+	elif e is InputEventScreenDrag:
+		touches[e.index] = e.position; idle_t = 0.0
+		if touches.size() >= 2:
+			var k: Array = touches.values(); var dd: float = (k[0] - k[1]).length()
+			if pinch0 > 0: orbit.z = clamp(orbit.z * pinch0 / dd, 0.7, 7.0)
+			pinch0 = dd
+		else:
+			orbit.x -= e.relative.x * 0.008; orbit.y = clamp(orbit.y + e.relative.y * 0.006, -0.15, 1.3)
+	elif e is InputEventMouseButton and e.pressed:
+		if e.button_index == MOUSE_BUTTON_WHEEL_UP: orbit.z = max(0.7, orbit.z * 0.9)
+		elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN: orbit.z = min(7.0, orbit.z * 1.1)
 
 var _acc := 0.0
 var _frames := 0
@@ -296,7 +422,12 @@ func _hud() -> void:
 	_acc += dt; _frames += 1; _worst = max(_worst, dt)
 	if _acc >= 0.5:
 		var calls := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
-		_shown = "%d fps　最慢 %.1f ms　繪製 %d 次　GPU：%s" % [round(_frames / _acc), _worst * 1000.0, calls, RenderingServer.get_video_adapter_name()]
+		var tris := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+		_shown = "%d fps　最慢 %.1f ms　繪製 %d 次　%.1f 萬面　GPU：%s" % [round(_frames / _acc), _worst * 1000.0, calls, tris / 10000.0, RenderingServer.get_video_adapter_name()]
 		_acc = 0.0; _frames = 0; _worst = 0.0
-	ui.info.text = "%s\n空速 %d km/h　高度 %d m　油門 %d%%" % [_shown, round(fm.airspeed * 3.6), round(fm.agl), round(thr * 100)]
+	if mode == "hangar":
+		ui.info.text = _shown
+		ui.hgstat.text = "精細度：最高（完整模型 %.1f 萬面）" % (plane_tris / 10000.0)
+		return
+	ui.info.text = "%s\n空速 %d km/h　高度 %d m　油門 %d%%　精細度 %s" % [_shown, round(fm.airspeed * 3.6), round(fm.agl), round(thr * 100), LOD_NAMES[cfg.lod]]
 	ui.msg.text = ("墜機：" + fm.crash_info) if fm.crashed else ("失速！" if fm.stalled else "")

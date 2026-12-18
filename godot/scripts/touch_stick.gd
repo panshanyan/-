@@ -21,6 +21,7 @@ func _home() -> Vector2:
 	return Vector2(s.x * (0.14 if left else 0.86), s.y * 0.68)
 
 func _input(e: InputEvent) -> void:
+	if not is_visible_in_tree(): return          # 展示頁時不接手勢
 	var s := get_viewport_rect().size
 	if e is InputEventScreenTouch:
 		var mine: bool = (e.position.x < s.x * 0.5) == left
