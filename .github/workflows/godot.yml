@@ -2,13 +2,14 @@ name: Build RC Sim (Godot 正式版)
 on:
   push:
     branches: [rc-sim]
-    paths: ['godot/**', '.github/workflows/godot.yml']
+    paths: ['godot/**', 'native/**', '.github/workflows/godot.yml']
   workflow_dispatch:
 permissions:
   contents: write
 env:
   GODOT: 4.5.1
-  SHELL_V: 1          # Godot 外殼版本：換 Godot 版本或改了 boot.gd 才加 1（使用者需重新安裝）
+  JSBSIM: f6565f4262ea81e3eead0c8327aeb1332bd82ba5
+  SHELL_V: 2          # Godot 外殼版本：換 Godot 版本、改了 boot.gd 或 native/（JSBSim 擴充）才加 1（使用者需重新安裝）
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -37,6 +38,30 @@ jobs:
           echo "GD=$HOME/godot-dl/Godot_v${GODOT}-stable_linux.x86_64" >> $GITHUB_ENV
           mkdir -p ~/.config/godot
           printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' "$ANDROID_SDK_ROOT" "$JAVA_HOME" > ~/.config/godot/editor_settings-${GODOT%.*}.tres
+      - name: Cache native
+        id: native
+        uses: actions/cache@v4
+        with:
+          path: godot/native/*rcjsb.*.*.*
+          key: native-${{ env.JSBSIM }}-${{ hashFiles('native/**') }}
+      - name: Build native（JSBSim 擴充：Linux 測試用、Android、Windows）
+        if: steps.native.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq g++-mingw-w64-x86-64-posix ninja-build
+          mkdir -p native/ext && cd native/ext
+          git init -q jsbsim && git -C jsbsim fetch -q --depth 1 https://github.com/JSBSim-Team/jsbsim $JSBSIM && git -C jsbsim checkout -q FETCH_HEAD
+          git clone -q --depth 1 -b godot-4.5-stable https://github.com/godotengine/godot-cpp
+          cd .. && NDK=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}; O=../godot/native
+          cmake -G Ninja -S . -B /tmp/nl -DCMAKE_BUILD_TYPE=Release && cmake --build /tmp/nl --target rcjsb && cp /tmp/nl/librcjsb.so $O/librcjsb.linux.x86_64.so
+          cmake -G Ninja -S . -B /tmp/na -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_static && cmake --build /tmp/na --target rcjsb && cp /tmp/na/librcjsb.so $O/librcjsb.android.arm64.so
+          cmake -G Ninja -S . -B /tmp/nw -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc-posix -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++-posix -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres && cmake --build /tmp/nw --target rcjsb && cp /tmp/nw/librcjsb.dll $O/librcjsb.windows.x86_64.dll
+          rm -rf ext
+      - name: Check native
+        run: |
+          ls -la godot/native
+          file godot/native/*
+          x86_64-w64-mingw32-objdump -p godot/native/librcjsb.windows.x86_64.dll 2>/dev/null | grep "DLL Name" || true
+          test -s godot/native/librcjsb.linux.x86_64.so -a -s godot/native/librcjsb.android.arm64.so -a -s godot/native/librcjsb.windows.x86_64.dll
       - name: Version
         run: |
           V=$((1000 + ${{ github.run_number }}))
@@ -52,6 +77,9 @@ jobs:
           ! grep -q -- "-> false" chk.log
           RCGD_PLANES=trainer,sport,glider,c119,f16,f18,f14,f22,j20,j10,f104,f5e,f4u,p51,c130 timeout 600 $GD --headless --path . -s tests/compare.gd | tee cmp.log
           test "$(grep -c "沒墜機" cmp.log)" = 15
+          export RCGD_PLANES=trainer,sport,glider,c119,f16,f18,f14,f22,j20,j10,f104,f5e,f4u,p51,c130
+          for T in jsb_trim jsb_fly jsb_taxi; do timeout 600 $GD --headless --path . -s tests/$T.gd > $T.log 2>&1 || { tail -40 $T.log; exit 1; }; tail -20 $T.log; grep -q "RESULT bad=0" $T.log; ! grep -q "SCRIPT ERROR" $T.log; done
+          timeout 600 $GD --headless --fixed-fps 120 --path . -s tests/jsb_ground.gd > g.log 2>&1 || { tail -40 g.log; exit 1; }; grep -q "RESULT bad=0" g.log
           timeout 120 $GD --headless --path . --quit-after 600 2>&1 | tee run.log || true
           ! grep -q "SCRIPT ERROR" run.log
       - name: Export Android and Windows
@@ -63,6 +91,8 @@ jobs:
           mkdir -p build/win && cd godot
           timeout 900 $GD --headless --path . --export-release "Android" ../build/RCFlightSim-v$V.apk
           timeout 900 $GD --headless --path . --export-release "Windows" ../build/win/RCFlightSim.exe
+          unzip -l ../build/RCFlightSim-v$V.apk | grep -E 'lib/arm64-v8a' ; unzip -l ../build/RCFlightSim-v$V.apk | grep -q 'lib/arm64-v8a/librcjsb'
+          ls ../build/win/*.dll
           cd ../build/win && zip -q -r ../RCFlightSim-v$V-Windows.zip . && cd .. && ls -la
       - name: Update patches（只含和基準版不同的檔案）
         env: { GH_TOKEN: '${{ github.token }}', R: '${{ github.repository }}' }

@@ -1,0 +1,8 @@
+[configuration]
+entry_symbol = "rcjsb_init"
+compatibility_minimum = "4.5"
+
+[libraries]
+linux.x86_64 = "res://native/librcjsb.linux.x86_64.so"
+windows.x86_64 = "res://native/librcjsb.windows.x86_64.dll"
+android.arm64 = "res://native/librcjsb.android.arm64.so"

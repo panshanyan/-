@@ -12,7 +12,7 @@ const L_GUIDE := 4
 
 var DEF := {"ctrl": "stick", "assistLvl": 70, "assist": true, "as": {"route": true, "stall": true, "coord": true, "roll": true, "reverse": false, "marker": true},
 	"site": "zhutian", "paint": "yellow", "plane": "trainer", "mode": 2, "rate": 80, "expo": 30, "wind": 2, "gust": 30, "qual": 1, "vol": 50, "cam": 1, "pip": 1,
-	"pad": false, "map": {"ail": [0, false], "ele": [1, true], "thr": [2, true], "rud": [3, false], "mode": [-1, false]}, "fmode": "stab", "done": {}, "practice": {}}
+	"pad": false, "map": {"ail": [0, false], "ele": [1, true], "thr": [2, true], "rud": [3, false], "mode": [-1, false]}, "fmode": "stab", "done": {}, "practice": {}, "tune": {}}
 var cfg := {}
 var planes: Array = []
 var cats: Array = []
@@ -29,6 +29,7 @@ var pip_vp: SubViewport
 var pip_cam: Camera3D
 var hangar: Hangar
 var synth: EngineSynth
+var ground: GroundBody
 var tutor
 var examiner
 var guides := {}
@@ -75,6 +76,7 @@ func _ready() -> void:
 	cam = Camera3D.new(); cam.near = 0.1; cam.far = 9000; cam.fov = 60; add_child(cam); cam.current = true
 	cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	synth = EngineSynth.new(); add_child(synth)
+	ground = GroundBody.new(); add_child(ground)
 	_apply_quality()
 	_build_guides()
 	_build_ui()
@@ -136,10 +138,35 @@ func load_plane(key: String) -> void:
 	if mdl: mdl.queue_free()
 	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/%s.json" % key))
 	_specs[key] = data
-	fm = FlightModel.new(data)
+	_make_fm(data, tune_of(key) if game.mode in [null, "free"] else {})
 	mdl = PlaneModel.make(key, paint_hex()); mdl.set_layer(L_PLANE); add_child(mdl)
 	apply_wind()
 	reset_plane(false)
+
+# 飛行模型：有 JSBSim 擴充就用 JSBSim＋Jolt，載入失敗才退回內建模型
+func _make_fm(data: Dictionary, tn: Dictionary) -> void:
+	if fm is JsbModel: fm.detach()
+	fm = null
+	if JsbModel.available() and OS.get_environment("RCGD_OLD") == "":
+		var j := JsbModel.new(data, tn)
+		if j.ok: fm = j; j.attach(self); j.body.ground = ground
+	if fm == null: fm = FlightModel.new(data)
+
+func tune_of(k: String) -> Dictionary: return cfg.tune.get(k, {})
+
+# 教學與考照一律用練習機的預設參數
+func exam_plane() -> void:
+	if fm == null or mdl.key != "trainer" or (fm is JsbModel and fm.tune.size() > 0): load_plane("trainer")
+
+# 微調後換上新參數，飛機的位置、速度、姿態都接續原本的
+func apply_tune() -> void:
+	if game.mode != "free" or fm == null or not fm is JsbModel: return
+	var o: FlightModel = fm
+	if o.crashed: load_plane(cfg.plane); return
+	_make_fm(_specs[cfg.plane], tune_of(cfg.plane)); apply_wind()
+	fm.pos = o.pos; fm.vel = o.vel; fm.q = o.q; fm.w = o.w; fm.gear_k = o.gear_k; fm.sweep = o.sweep; fm.esc = o.esc
+	fm.on_ground = o.on_ground; fm.air_time = o.air_time; fm.airspeed = o.airspeed; fm.turb = o.turb
+	for i in fm.eng_om.size(): fm.eng_om[i] = o.eng_om[i]
 
 func apply_wind() -> void:
 	var a := PI / 2          # 風從北方吹來（往 +Z），沿跑道逆風起降
@@ -186,15 +213,38 @@ func _place_model() -> void:
 
 # ---------- 墜機碎片 ----------
 func explode() -> void:
+	# 大零件各自變成 Jolt 剛體（會翻滾、彈跳、滑行），小零件跟著最近的大零件
+	var list := []
 	for mi in mdl.meshes:
-		if not mi.is_visible_in_tree(): continue
+		if mi.is_visible_in_tree(): list.append([mi, (mi.global_transform * mi.get_aabb())])
+	list.sort_custom(func(a, b): return a[1].size.length() > b[1].size.length())
+	var parts := []
+	for it in list:
+		var mi: MeshInstance3D = it[0]; var bb: AABB = it[1]
 		var d := MeshInstance3D.new(); d.mesh = mi.mesh
 		for i in mi.get_surface_override_material_count():
 			if mi.get_surface_override_material(i): d.set_surface_override_material(i, mi.get_surface_override_material(i))
-		d.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
-		add_child(d); d.global_transform = mi.global_transform
-		var v := last_vel * 0.35 + Vector3((randf() - 0.5) * 6, randf() * 5 + 1, (randf() - 0.5) * 6)
-		debris.append({"n": d, "v": v, "w": Vector3(randf() * 10 - 5, randf() * 10 - 5, randf() * 10 - 5), "dust": false})
+		var host: RigidBody3D = null
+		if parts.size() < 14 and bb.size.length() > 0.04:
+			host = RigidBody3D.new(); host.collision_layer = PlaneBody.L_DEBRIS; host.collision_mask = PlaneBody.L_GROUND
+			host.mass = clamp(bb.size.length() * 0.3, 0.02, 1.0)
+			var pm := PhysicsMaterial.new(); pm.friction = 0.6; pm.bounce = 0.25; host.physics_material_override = pm
+			var cs := CollisionShape3D.new(); var bx := BoxShape3D.new(); bx.size = (mi.global_transform.basis.get_scale().abs() * mi.get_aabb().size).max(Vector3.ONE * 0.025); bx.margin = 0.004
+			cs.shape = bx; host.add_child(cs); add_child(host)
+			host.global_transform = Transform3D(mi.global_transform.basis.orthonormalized(), bb.get_center())
+			var gy := Terrain.height(bb.get_center().x, bb.get_center().z) + 0.05
+			if host.position.y < gy: host.position.y = gy
+			host.linear_velocity = last_vel * randf_range(0.35, 0.75) + Vector3((randf() - 0.5) * 5, randf() * 4 + 1, (randf() - 0.5) * 5)
+			host.angular_velocity = Vector3(randf() * 16 - 8, randf() * 16 - 8, randf() * 16 - 8)
+			host.angular_damp = 0.6; host.linear_damp = 0.15
+			parts.append(host); debris.append({"n": host, "body": true})
+		else:
+			var best := 1e9
+			for h in parts:
+				var dd: float = h.global_position.distance_to(bb.get_center())
+				if dd < best: best = dd; host = h
+		if host == null: d.free(); continue
+		host.add_child(d); d.global_transform = mi.global_transform
 	mdl.visible = false
 	for i in 18:
 		var p := MeshInstance3D.new(); var sm := SphereMesh.new(); var r := 0.08 + randf() * 0.12
@@ -210,6 +260,7 @@ func clear_debris() -> void:
 
 func update_debris(dt: float) -> void:
 	for d in debris:
+		if d.get("body", false): continue
 		var n: Node3D = d.n
 		if d.dust:
 			d.v *= exp(-2 * dt); d.v.y -= 0.5 * dt; n.scale *= 1 + dt * 0.8; d.m.albedo_color.a = max(0.0, d.m.albedo_color.a - dt * 0.25)
@@ -326,13 +377,13 @@ func read_input(dt: float) -> void:
 # ================= 主迴圈 =================
 func _physics_process(dt: float) -> void:
 	if hangar.is_open or paused or game.mode == null: return
-	if not fm.crashed: last_vel = fm.vel
+	if not fm.crashed: last_vel = fm.vel; ground.follow(fm.pos)
 	fm.step(dt, input)
 	if not fm.crashed and not fm.on_ground and world.tree_hit(fm.pos): fm.crash("撞到樹了")
 	if fm.pos.length_squared() > 2900 * 2900 and not fm.crashed: fm.crash("飛出邊界")
 	if ((game.mode == "tut" and game.lesson.get("groundOnly", false)) or (game.mode == "exam" and examiner.ground_only())) and not fm.crashed:
-		var gy := Terrain.height(fm.pos.x, fm.pos.z) + fm.gear_h
-		if fm.pos.y > gy:
+		var gy := Terrain.height(fm.pos.x, fm.pos.z) + fm.gear_h + 0.02          # 留給起落架伸縮的空間
+		if fm.pos.y > gy and not fm.on_ground:
 			fm.pos.y = gy
 			if fm.vel.y > 0: fm.vel.y = 0
 	if game.mode == "tut" and fm.event: tutor.event(fm, fm.event)
@@ -661,6 +712,7 @@ func _build_ui() -> void:
 	_build_screens()
 	hangar = Hangar.new(); root.add_child(hangar); hangar.build(self)
 	_build_menu()
+	_build_tune()
 	_build_dlg()
 	_build_upd()
 
@@ -714,6 +766,7 @@ func _build_fly() -> void:
 	ui.bAssist = K.btn(bt, "輔助", _on_assist_btn)
 	ui.bAir = K.btn(bt, "空中", func(): reset_plane(true))
 	ui.bReset = K.btn(bt, "重置", _on_reset)
+	ui.bTune = K.btn(bt, "微調", open_tune); ui.bTune.visible = false
 	ui.bMenu = K.btn(bt, "☰", open_menu)
 	# 失速、提示
 	ui.warn = K.shadow(K.lbl(fly, "失速！", 20, true, Color("ff5252")), 1.0); ui.warn.modulate.a = 0.0; ui.warn.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -1158,7 +1211,8 @@ func go_home() -> void:
 func start_free() -> void:
 	game.mode = "free"; game.lesson = null; game.single = null
 	load_plane(cfg.plane)
-	ui.bAir.visible = true; ui.bReset.visible = true; ui.bReset.text = "重置"
+	ui.bAir.visible = true; ui.bReset.visible = true; ui.bReset.text = "重置"; ui.bTune.visible = fm is JsbModel
+	_layout()
 	show_screen(""); layout_pip(); resume()
 
 func where(f: String) -> String:
@@ -1176,10 +1230,10 @@ func open_lesson(L: Dictionary) -> void:
 
 func start_lesson(L: Dictionary) -> void:
 	game.mode = "tut"; game.lesson = L; game.single = null
-	if fm == null or mdl.key != "trainer": load_plane("trainer")
+	exam_plane()
 	var s: Dictionary = L.setup
 	reset_plane(s.get("air", false), s)
-	ui.bAir.visible = false; ui.bReset.visible = true; ui.bReset.text = "重來"
+	ui.bAir.visible = false; ui.bTune.visible = false; ui.bReset.visible = true; ui.bReset.text = "重來"
 	show_screen(""); layout_pip()
 	ui.tut.visible = true
 	tutor.start(L)
@@ -1212,6 +1266,7 @@ func _tut_complete(L: Dictionary) -> void:
 	dlg("✅ 第 %d 課完成！" % (i + 1), ("你已經學會「%s」了。" % L.name) if nxt else "恭喜完成全部新手教學！四個操作桿和降落都學會了，去自由模式盡情飛吧。", acts)
 
 func _tut_fail(msg: String) -> void:
+	if OS.get_environment("RCGD_FLOW") != "": print("失敗：", msg, " 位置 ", fm.pos, " 速度 ", fm.vel, " 姿態 ", fm.euler())
 	set_hl(null)
 	await get_tree().create_timer(0.6).timeout
 	pause(); ui.tut.visible = false
@@ -1249,7 +1304,7 @@ func open_practice(i: int) -> void:
 # single = null：測驗模式（全部科目連續）；single = 索引：練習模式（單一科目）
 func start_exam(single = null) -> void:
 	game.mode = "exam"; game.lesson = null; game.single = single
-	if fm == null or mdl.key != "trainer": load_plane("trainer")
+	exam_plane()
 	reset_plane(false, {"z": ITEMS[0].setup.z})
 	layout_pip()
 	pause(); show_screen("")
@@ -1417,6 +1472,8 @@ func build_menu() -> void:
 	var pd := K.wrap(K.lbl(pv, "教學與考照固定使用練習機，這裡的選擇用於自由模式" if game.mode in ["tut", "exam"] else "點這裡進機庫換飛機、換塗裝", 13)); pd.modulate.a = 0.75
 	pd.custom_minimum_size.x = cw - 200
 	K.tap(pb[0], func(): open_hangar("menu"))
+	if JsbModel.available() and not game.mode in ["tut", "exam"]:
+		var tb := K.btn(v, "飛行參數微調" + ("（已調整 %d 項）" % tune_of(cfg.plane).size() if tune_of(cfg.plane).size() else "（預設值）"), open_tune); tb.custom_minimum_size.y = 44
 	_h3(v, "飛行場地")
 	_opts(v, [["zhutian", "竹田飛行場", "依空拍圖概略重建：水泥跑道、直升機坪、停車場、河道"], ["std", "標準練習場", "柏油跑道、機棚、池塘"]], "site", change_site)
 	_h3(v, "輔助模式")
@@ -1494,6 +1551,68 @@ func build_menu() -> void:
 	var gap5 := Control.new(); gap5.custom_minimum_size.y = 8; v.add_child(gap5)
 	_mini(v, "小技巧：油門推到底滑跑，速度夠了輕輕往下拉升降舵起飛。地面視角最像真實飛 RC，飛機朝你飛來時左右是反的！").custom_minimum_size.x = cw
 
+# ================= 飛行參數微調（每架飛機各自記住）=================
+var _tune_from_menu := false
+func _build_tune() -> void:
+	var m := ColorRect.new(); m.color = Color(0.024, 0.04, 0.063, 0.9); K.full(m); m.mouse_filter = Control.MOUSE_FILTER_IGNORE; m.visible = false; root.add_child(m); ui.tune = m
+	var top := K.hbox(m, 8); ui.tuneTop = top
+	top.anchor_right = 1; top.offset_left = 16; top.offset_right = -16; top.offset_top = 8; top.offset_bottom = 48
+	ui.tuneT = K.lbl(top, "", 18, true); ui.tuneT.size_flags_horizontal = Control.SIZE_EXPAND_FILL; ui.tuneT.vertical_alignment = VERTICAL_ALIGNMENT_CENTER; ui.tuneT.clip_text = true
+	ui.tuneCopy = K.btn(top, "複製參數", _tune_copy, 13, 38)
+	K.btn(top, "全部還原", func(): cfg.tune.erase(cfg.plane); save(); build_tune(), 13, 38)
+	var ok := K.btn(top, "套用並返回", close_tune, 14, 38); K.set_btn_on(ok, true)
+	var sc := K.scroll(m); K.full(sc); sc.offset_top = 54; ui.tuneScroll = sc
+	var mg := K.margin(sc, 0, 0, 24, 0); mg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var cc := CenterContainer.new(); cc.mouse_filter = Control.MOUSE_FILTER_IGNORE; cc.size_flags_horizontal = Control.SIZE_EXPAND_FILL; mg.add_child(cc)
+	ui.tune_v = K.vbox(cc, 0)
+
+func build_tune() -> void:
+	var v: VBoxContainer = ui.tune_v
+	K.clear(v)
+	var cw: float = min(760.0, root.size.x - 40); v.custom_minimum_size.x = cw
+	ui.tuneT.text = "" + info(cfg.plane).name
+	_mini(v, "只影響自由模式的這架飛機；教學與考照固定用預設值。每次改一兩項、小幅度調整，比較容易看出差別。").custom_minimum_size.x = cw
+	var cat := ""
+	for t in JsbBuilder.TUNE:
+		var k: String = t[0]
+		if t[1] != cat: cat = t[1]; _h3(v, cat)
+		var def := float(t[6]); var step := float(t[5])
+		var fmt := func(x: float) -> String: return ("%+.1f" % x if step < 1 else ("%+d" % int(x) if t[3] < 0 else "%d" % int(x))) + (t[7] if t[7] == "%" or t[7] == "°" else "%")
+		var s: HSlider = K.slider(v, t[2], t[3], t[4], step, float(tune_of(cfg.plane).get(k, def)), fmt, func(x): _tune_set(k, x, def))
+		var row: HBoxContainer = s.get_parent(); row.custom_minimum_size.y = 36
+		row.get_child(0).custom_minimum_size.x = 150; row.get_child(2).custom_minimum_size.x = 58
+		var a := K.btn(row, "−", func(): s.value -= step, 16, 32); row.move_child(a, 1)
+		var b := K.btn(row, "＋", func(): s.value += step, 16, 32); row.move_child(b, 3)
+		var z := K.btn(row, "↺", func(): s.value = def, 14, 32); z.custom_minimum_size.x = 36
+		var d := _mini(v, t[8]); d.custom_minimum_size.x = cw; d.modulate.a = 0.6
+
+func _tune_set(k: String, x: float, def: float) -> void:
+	var d: Dictionary = tune_of(cfg.plane).duplicate()
+	if absf(x - def) < 1e-4: d.erase(k)
+	else: d[k] = x
+	if d.is_empty(): cfg.tune.erase(cfg.plane)
+	else: cfg.tune[cfg.plane] = d
+	save()
+
+func _tune_copy() -> void:
+	var out := ["%s（%s）飛行參數" % [info(cfg.plane).name, cfg.plane]]
+	for t in JsbBuilder.TUNE:
+		if tune_of(cfg.plane).has(t[0]): out.append("%s：%s%s" % [t[2], str(tune_of(cfg.plane)[t[0]]), t[7]])
+	if out.size() == 1: out.append("全部是預設值")
+	DisplayServer.clipboard_set("\n".join(out)); ui.tuneCopy.text = "已複製 ✓"
+	await get_tree().create_timer(1.5).timeout
+	ui.tuneCopy.text = "複製參數"
+
+func open_tune() -> void:
+	_tune_from_menu = ui.menu.visible
+	pause(); build_tune(); ui.tune.visible = true; ui.fly.visible = false; ui.menu.visible = false; ui.tuneScroll.scroll_vertical = 0
+
+func close_tune() -> void:
+	ui.tune.visible = false
+	apply_tune()
+	if _tune_from_menu: build_menu(); ui.menu.visible = true; return
+	ui.fly.visible = game.mode != null; resume()
+
 func detect_axis(f: String, sel: Button, det: Button) -> void:
 	poll_pad()
 	if pad_axes == null: toast("找不到遙控器", "請用 USB 線接上電腦並切到搖桿模式" if desktop else "請用 USB OTG 接上並切到搖桿模式"); return
@@ -1568,6 +1687,7 @@ func assist_desc() -> String:
 func _modal() -> Control:
 	if ui.dlg.visible: return ui.dlg
 	if ui.has("upd") and ui.upd.visible and ui.upd.get_global_rect().has_point(_last_down): return ui.upd
+	if ui.tune.visible: return ui.tune
 	if ui.menu.visible: return ui.menu
 	if hangar.is_open: return hangar
 	for k in ["home", "tutList", "examList"]: if ui[k].visible: return ui[k]
@@ -1690,6 +1810,7 @@ func _back_pressed() -> void:
 	if hangar.is_open: hangar.back(); return
 	if ui.tutList.visible or ui.examList.visible: show_screen("home"); return
 	if ui.home.visible: get_tree().quit(); return
+	if ui.tune.visible: close_tune(); return
 	if ui.menu.visible: _menu_go(); return
 	open_menu()
 
@@ -1751,6 +1872,16 @@ func _autotest(dir: String) -> void:
 		for k in ["f104", "trainer"]:
 			cfg.plane = k; open_hangar("home"); await get_tree().create_timer(2.0).timeout; await _shot(dir, "h_" + k); hangar.back()
 		start_free(); await get_tree().create_timer(1.5).timeout; await _shot(dir, "h_fly")
+		get_tree().quit(); return
+	if OS.get_environment("RCGD_TUNE") != "":
+		start_free(); await get_tree().create_timer(1.5).timeout; await _shot(dir, "t_fly")
+		await _tap_text("微調"); await _shot(dir, "t_page"); ui.tuneScroll.scroll_vertical = 900; await _shot(dir, "t_page2")
+		cfg.tune = {"trainer": {"mass": 150.0, "drag": 200.0}}; await _tap_text("套用並返回"); print("微調後質量 ", fm.spec.mass, " 引擎 ", fm is JsbModel)
+		await _shot(dir, "t_after"); await _tap_text("☰"); await _shot(dir, "t_menu"); ui.menuScroll.scroll_vertical = 0; await _tap_text("飛行參數微調"); await _shot(dir, "t_from_menu"); await _tap_text("套用並返回")
+		_menu_go(); reset_plane(true, {"y": 12.0, "x": 0.0, "z": 20.0}); cfg.cam = 0; set_cam(0); cfg.fmode = "manual"
+		fm.q = Quaternion(Vector3(1, 0, 0), -0.8); fm.vel = fm.q * Vector3(0, 0, -14)
+		await get_tree().create_timer(1.6).timeout; await _shot(dir, "t_crash"); print("墜機 ", fm.crash_info, " 碎片 ", debris.size())
+		for dd in debris: if dd.get("body", false): print("  碎片高度 %.2f 速度 %.2f" % [dd.n.position.y, dd.n.linear_velocity.length()])
 		get_tree().quit(); return
 	if OS.get_environment("RCGD_QUICK") != "":
 		start_free(); await get_tree().create_timer(1.0).timeout; await _shot(dir, "q_ground")

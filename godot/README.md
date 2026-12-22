@@ -8,3 +8,10 @@
 - `models/f104_rc.glb`：FlightGear F-104 的完整原始模型（約 105 萬面，網頁版用的是簡化到 6 萬面的版本），套用網頁版的國軍塗裝與舵面轉軸後匯出
 - `tests/compare.gd`：和網頁版逐秒比對飛行結果（`godot --headless --path godot -s tests/compare.gd`）
 - 推上 `rc-sim` 分支且改到 `godot/` 時，GitHub Actions 會編出 `RCFlightSim-Godot-vN.apk`（Release 標籤 `godot-vN`），App ID 與原版不同，可同時安裝
+
+## 飛行物理：JSBSim＋Jolt
+
+- **JSBSim**（<https://github.com/JSBSim-Team/jsbsim>，LGPL 2.1+）負責氣動力、馬達、螺旋槳與六自由度運算，每秒 480 步。橋接程式在 `native/`，GitHub Actions 會用固定版本的原始碼編譯出 Android、Windows、Linux 版。
+- 飛機設定檔由 `scripts/jsb_builder.gd` 依 `data/<機型>.json` 和「飛行參數微調」現場產生，寫到 `user://jsb/`。
+- **Jolt**（Godot 內建）負責機身碰撞、擦地、墜機碎片與地面偵測；起落架是彈簧阻尼模型（`native/src/rcjsb.cpp`）。
+- 測試：`tests/jsb_trim.gd`（配平）、`jsb_fly.gd`（試飛）、`jsb_taxi.gd`（陣風滑行、極端參數）、`jsb_ground.gd`（落地與碰撞）。

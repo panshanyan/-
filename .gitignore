@@ -10,3 +10,5 @@ desktop/t*/
 app/src/main/assets/game/
 godot/.godot/
 build/
+godot/native/librcjsb.*
+native/ext/
