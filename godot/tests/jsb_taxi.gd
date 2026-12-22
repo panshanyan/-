@@ -1,7 +1,7 @@
 # 15 架在陣風中滑跑加速再收油門，不應該翻覆；再測極端微調值不會算壞
 extends SceneTree
 func _init() -> void:
-	var bad := 0
+	var bad := 0 if OS.get_environment("RCGD_PLANES") != "" else 1       # 沒指定機型＝空跑，不算通過
 	for k in OS.get_environment("RCGD_PLANES").split(",", false):
 		var d: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/%s.json" % k))
 		var out := ""

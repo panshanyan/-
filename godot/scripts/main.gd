@@ -1561,30 +1561,64 @@ func _build_tune() -> void:
 	ui.tuneCopy = K.btn(top, "複製參數", _tune_copy, 13, 38)
 	K.btn(top, "全部還原", func(): cfg.tune.erase(cfg.plane); save(); build_tune(), 13, 38)
 	var ok := K.btn(top, "套用並返回", close_tune, 14, 38); K.set_btn_on(ok, true)
-	var sc := K.scroll(m); K.full(sc); sc.offset_top = 54; ui.tuneScroll = sc
+	ui.tuneSt = K.lbl(m, "", 13, true, Color("ffd54f")); ui.tuneSt.anchor_right = 1; ui.tuneSt.offset_left = 16; ui.tuneSt.offset_right = -16; ui.tuneSt.offset_top = 52; ui.tuneSt.clip_text = true
+	var sc := K.scroll(m); K.full(sc); sc.offset_top = 76; ui.tuneScroll = sc
 	var mg := K.margin(sc, 0, 0, 24, 0); mg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var cc := CenterContainer.new(); cc.mouse_filter = Control.MOUSE_FILTER_IGNORE; cc.size_flags_horizontal = Control.SIZE_EXPAND_FILL; mg.add_child(cc)
 	ui.tune_v = K.vbox(cc, 0)
 
+var tinfo: TuneInfo
+var _tune_notes := {}
+var _tune_dirty := false
 func build_tune() -> void:
 	var v: VBoxContainer = ui.tune_v
-	K.clear(v)
+	K.clear(v); _tune_notes = {}
+	spec_of(cfg.plane); tinfo = TuneInfo.new(_specs[cfg.plane], tune_of(cfg.plane))
 	var cw: float = min(760.0, root.size.x - 40); v.custom_minimum_size.x = cw
-	ui.tuneT.text = "" + info(cfg.plane).name
-	_mini(v, "只影響自由模式的這架飛機；教學與考照固定用預設值。每次改一兩項、小幅度調整，比較容易看出差別。").custom_minimum_size.x = cw
+	ui.tuneT.text = info(cfg.plane).name
+	var b: Dictionary = tinfo.base
+	K.wrap(K.lbl(v, "尺寸：翼展 %.0f mm　機長 %.0f mm　平均弦長 %.0f mm　翼面積 %.1f dm²" % [b.span, b.len, b.chord, b.S], 13)).custom_minimum_size.x = cw
+	if cfg.plane == "trainer": _mini(v, "真機參考（FMS Ranger 1220）：翼展 1220 mm、機長 947 mm、翼面積 25.4 dm²、3S 電池、10×5 槳。").custom_minimum_size.x = cw
+	_mini(v, "黃字是照目前設定估算的結果，會跟著變。只影響自由模式的這架飛機，教學與考照固定用預設值。").custom_minimum_size.x = cw
 	var cat := ""
 	for t in JsbBuilder.TUNE:
 		var k: String = t[0]
+		if tinfo.hidden(k): continue
 		if t[1] != cat: cat = t[1]; _h3(v, cat)
-		var def := float(t[6]); var step := float(t[5])
-		var fmt := func(x: float) -> String: return ("%+.1f" % x if step < 1 else ("%+d" % int(x) if t[3] < 0 else "%d" % int(x))) + (t[7] if t[7] == "%" or t[7] == "°" else "%")
-		var s: HSlider = K.slider(v, t[2], t[3], t[4], step, float(tune_of(cfg.plane).get(k, def)), fmt, func(x): _tune_set(k, x, def))
+		var I := tinfo
+		var def := float(t[6]); var u0 := I.unit(k, def)
+		var ua := I.unit(k, t[3]); var ub := I.unit(k, t[4]); var lo := minf(ua, ub); var hi := maxf(ua, ub)
+		var step := I.step_of(k, lo, hi)
+		# 刻度對齊預設值，按 ＋／－ 時預設值一定選得到
+		var o0 := snappedf(u0, pow(10.0, -I.meta(k)[1]))
+		lo = o0 - floorf((o0 - lo) / step + 1e-4) * step; hi = o0 + floorf((hi - o0) / step + 1e-4) * step
+		var cur := I.unit(k, float(tune_of(cfg.plane).get(k, def)))
+		var s: HSlider = K.slider(v, t[2], lo, hi, step, cur, func(x): return I.fmt(k, x), func(x): _tune_set(k, def if absf(x - o0) < step * 0.5 else I.pct(k, x, t[3], t[4]), def))
 		var row: HBoxContainer = s.get_parent(); row.custom_minimum_size.y = 36
-		row.get_child(0).custom_minimum_size.x = 150; row.get_child(2).custom_minimum_size.x = 58
+		row.get_child(0).custom_minimum_size.x = 104
+		var val: Label = row.get_child(2); val.custom_minimum_size.x = 92; val.add_theme_font_override("font", K.font_b); val.add_theme_font_size_override("font_size", 15)
 		var a := K.btn(row, "−", func(): s.value -= step, 16, 32); row.move_child(a, 1)
-		var b := K.btn(row, "＋", func(): s.value += step, 16, 32); row.move_child(b, 3)
-		var z := K.btn(row, "↺", func(): s.value = def, 14, 32); z.custom_minimum_size.x = 36
-		var d := _mini(v, t[8]); d.custom_minimum_size.x = cw; d.modulate.a = 0.6
+		var bb := K.btn(row, "＋", func(): s.value += step, 16, 32); row.move_child(bb, 3)
+		var z := K.btn(row, "↺", func(): s.value = o0, 14, 32); z.custom_minimum_size.x = 36
+		var nl := K.wrap(K.lbl(v, "", 12, false, Color("ffd54f"))); nl.custom_minimum_size.x = cw
+		_tune_notes[k] = nl
+		var real: String = TuneInfo.REAL.get(cfg.plane, {}).get(k, "")
+		var d := _mini(v, I.meta(k)[2] + "預設 " + I.fmt(k, u0) + ("；" + real if real != "" else "") + "。" + t[8]); d.custom_minimum_size.x = cw; d.modulate.a = 0.6
+	_tune_show()
+
+func _tune_show() -> void:
+	var s: Dictionary = tinfo.st
+	ui.tuneSt.text = "失速 %.0f km/h ｜ 最高 %s ｜ 推力 %.0f g（推重比 %.2f）｜ 滾轉 %.0f°/秒 ｜ 翼載荷 %.0f g/dm²" % [s.vs * 3.6, "%.0f km/h" % (s.vmax * 3.6) if s.can_fly else "飛不起來", s.thrust, s.tw, s.roll, s["load"]]
+	for k in _tune_notes:
+		var t := tinfo.note(k); _tune_notes[k].text = t; _tune_notes[k].visible = t != ""
+
+# 拖動滑桿時每 0.12 秒更新一次估算，避免卡頓
+func _tune_refresh() -> void:
+	if _tune_dirty: return
+	_tune_dirty = true
+	await get_tree().create_timer(0.12).timeout
+	_tune_dirty = false
+	if ui.tune.visible and tinfo: tinfo.refresh(tune_of(cfg.plane)); _tune_show()
 
 func _tune_set(k: String, x: float, def: float) -> void:
 	var d: Dictionary = tune_of(cfg.plane).duplicate()
@@ -1592,13 +1626,15 @@ func _tune_set(k: String, x: float, def: float) -> void:
 	else: d[k] = x
 	if d.is_empty(): cfg.tune.erase(cfg.plane)
 	else: cfg.tune[cfg.plane] = d
-	save()
+	save(); _tune_refresh()
 
 func _tune_copy() -> void:
 	var out := ["%s（%s）飛行參數" % [info(cfg.plane).name, cfg.plane]]
 	for t in JsbBuilder.TUNE:
-		if tune_of(cfg.plane).has(t[0]): out.append("%s：%s%s" % [t[2], str(tune_of(cfg.plane)[t[0]]), t[7]])
+		var k: String = t[0]
+		if tune_of(cfg.plane).has(k): out.append("%s：%s（預設 %s，倍率 %.1f）" % [t[2], tinfo.fmt(k, tinfo.unit(k, tune_of(cfg.plane)[k])), tinfo.fmt(k, tinfo.unit(k, t[6])), tune_of(cfg.plane)[k]])
 	if out.size() == 1: out.append("全部是預設值")
+	out.append(ui.tuneSt.text)
 	DisplayServer.clipboard_set("\n".join(out)); ui.tuneCopy.text = "已複製 ✓"
 	await get_tree().create_timer(1.5).timeout
 	ui.tuneCopy.text = "複製參數"
@@ -1876,7 +1912,9 @@ func _autotest(dir: String) -> void:
 	if OS.get_environment("RCGD_TUNE") != "":
 		start_free(); await get_tree().create_timer(1.5).timeout; await _shot(dir, "t_fly")
 		await _tap_text("微調"); await _shot(dir, "t_page"); ui.tuneScroll.scroll_vertical = 900; await _shot(dir, "t_page2")
-		cfg.tune = {"trainer": {"mass": 150.0, "drag": 200.0}}; await _tap_text("套用並返回"); print("微調後質量 ", fm.spec.mass, " 引擎 ", fm is JsbModel)
+		ui.tuneScroll.scroll_vertical = 0; await get_tree().process_frame
+		for i in 10: await _tap_text("＋")
+		await get_tree().create_timer(0.5).timeout; ui.tuneScroll.scroll_vertical = 0; await _shot(dir, "t_changed"); ui.tuneScroll.scroll_vertical = 1450; await _shot(dir, "t_page3"); print("調整 ", cfg.tune); _tune_copy(); await _tap_text("套用並返回"); print("微調後質量 ", fm.spec.mass, " 引擎 ", fm is JsbModel)
 		await _shot(dir, "t_after"); await _tap_text("☰"); await _shot(dir, "t_menu"); ui.menuScroll.scroll_vertical = 0; await _tap_text("飛行參數微調"); await _shot(dir, "t_from_menu"); await _tap_text("套用並返回")
 		_menu_go(); reset_plane(true, {"y": 12.0, "x": 0.0, "z": 20.0}); cfg.cam = 0; set_cam(0); cfg.fmode = "manual"
 		fm.q = Quaternion(Vector3(1, 0, 0), -0.8); fm.vel = fm.q * Vector3(0, 0, -14)

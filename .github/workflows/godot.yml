@@ -84,7 +84,7 @@ jobs:
           RCGD_PLANES=trainer,sport,glider,c119,f16,f18,f14,f22,j20,j10,f104,f5e,f4u,p51,c130 timeout 600 $GD --headless --path . -s tests/compare.gd | tee cmp.log
           test "$(grep -c "沒墜機" cmp.log)" = 15
           export RCGD_PLANES=trainer,sport,glider,c119,f16,f18,f14,f22,j20,j10,f104,f5e,f4u,p51,c130
-          for T in jsb_trim jsb_fly jsb_taxi; do timeout 600 $GD --headless --path . -s tests/$T.gd > $T.log 2>&1 || { tail -40 $T.log; exit 1; }; tail -20 $T.log; grep -q "RESULT bad=0" $T.log; ! grep -q "SCRIPT ERROR" $T.log; done
+          for T in jsb_trim jsb_fly jsb_taxi tune_info; do timeout 600 $GD --headless --path . -s tests/$T.gd > $T.log 2>&1 || { tail -40 $T.log; exit 1; }; tail -20 $T.log; grep -q "RESULT bad=0" $T.log; ! grep -q "SCRIPT ERROR" $T.log; done
           timeout 600 $GD --headless --fixed-fps 120 --path . -s tests/jsb_ground.gd > g.log 2>&1 || { tail -40 g.log; exit 1; }; grep -q "RESULT bad=0" g.log
           timeout 120 $GD --headless --path . --quit-after 600 2>&1 | tee run.log || true
           ! grep -q "SCRIPT ERROR" run.log
