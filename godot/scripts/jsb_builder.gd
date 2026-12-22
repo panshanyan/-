@@ -91,7 +91,7 @@ static func panels(data: Dictionary, T: Dictionary) -> Array:
 		var side := int(signf(r.x)) if absf(r.x) > 0.004 else 0
 		var key := "%d_%d_%d_%d_%d" % [kind, side, 1 if (o.tau > 0 or o.get("mov", false)) else 0, 1 if wt > 0.4 else 0, 1 if o.get("swing", false) else 0]
 		if kind == 0 and o.tau <= 0 and absf(r.x) > wing_x: key += "o"
-		if not grp.has(key): grp[key] = {"kind": kind, "S": 0.0, "ch": 0.0, "r": Vector3.ZERO, "c": Vector3.ZERO, "n": Vector3.ZERO, "s": Vector3.ZERO, "AR": 0.0, "kInd": 0.0, "a0": 0.0, "cm0": 0.0, "stall": 0.0, "cd0": 0.0, "tau": 0.0, "em": 0.0, "side": 0.0, "mov": o.get("mov", false), "swing": o.get("swing", false), "kk": 0.0, "sx": 0.0, "sy": 0.0, "eng": ei, "x2": 0.0, "r0": Vector3.ZERO}
+		if not grp.has(key): grp[key] = {"kind": kind, "S": 0.0, "ch": 0.0, "r": Vector3.ZERO, "c": Vector3.ZERO, "n": Vector3.ZERO, "s": Vector3.ZERO, "AR": 0.0, "kInd": 0.0, "a0": 0.0, "cm0": 0.0, "stall": 0.0, "cd0": 0.0, "tau": 0.0, "em": 0.0, "side": 0.0, "mov": o.get("mov", false), "swing": o.get("swing", false), "kk": 0.0, "sx": 0.0, "sy": 0.0, "eng": ei, "cf": float(({0: sp.ail, 1: sp.tail, 2: sp.fin}.get(kind, {})).get("cf", 0.0)) if o.tau > 0 else 0.0, "x2": 0.0, "r0": Vector3.ZERO}
 		var g: Dictionary = grp[key]; var S: float = o.S
 		g.S += S
 		for f in ["ch", "AR", "kInd", "a0", "cm0", "stall", "cd0", "tau", "em", "side"]: g[f] += float(o.get(f, 0.0)) * S
@@ -111,6 +111,10 @@ static func panels(data: Dictionary, T: Dictionary) -> Array:
 		out.append(g)
 	return out
 
+# 大舵角時舵面後方氣流分離，每一度的效果遞減（10° 約 88%、30° 約 63%、50° 約 47%）
+static func eff(g: Dictionary, de: float) -> float:
+	return g.tau * de * (1.0 if g.cf <= 0.0 else 1.0 / (1.0 + pow(absf(de) / (45.0 * D2R), 1.3)))
+
 # 單一翼段的係數：al 攻角、de 舵角（弧度）、x 附著程度 1＝完全附著 0＝完全分離
 static func coef(g: Dictionary, al: float, de: float, x: float, T: Dictionary, vref: float) -> Array:
 	var reK: float = clamp(log(vref * g.ch / NU / 130000.0), -1.2, 0.8)
@@ -118,18 +122,30 @@ static func coef(g: Dictionary, al: float, de: float, x: float, T: Dictionary, v
 	var a2 := 5.7
 	var sl := a2 / (1.0 + a2 * ind)
 	var near: float = sin(al) if absf(al) > 0.6 else al              # 大攻角時線性段不延伸
-	var CLa: float = sl * (near - g.a0 + g.tau * de)
+	var td := eff(g, de); var cf: float = g.cf
+	var CLa: float = sl * (near - g.a0 + td)
 	var ae: float = al - CLa * ind
 	var L := limits(g, de, T, vref)
 	var kf := (1.0 + sqrt(x)) / 2.0
 	var lim: float = L[0] if ae >= 0 else L[1]
 	var pl := _smooth(absf(ae), lim + 2.0 * D2R, lim + 14.0 * D2R)
 	var sa := sin(al)
-	var cl: float = CLa * kf * kf * (1.0 - pl) + (1.05 * sin(2.0 * al) + 0.5 * g.tau * de * max(0.3, x)) * pl
+	var plate: float = 1.05 * sin(2.0 * al) + 0.5 * td * max(0.3, x)
+	var cds: float = 0.03 + 1.8 * sa * sa
+	var cda := 0.012 * absf(de)
+	var cms := 0.0
+	if cf > 0.0:
+		# 大舵面：失速後前段和舵面各自當成平板，舵面仍以自己的角度受力，所以大攻角（吊機、harrier）還有舵效
+		var aF := al + de; var sF := sin(aF); var sd := sin(de)
+		plate = 1.05 * ((1.0 - cf) * sin(2.0 * al) + cf * sin(2.0 * aF))
+		cds = 0.03 + 1.8 * ((1.0 - cf) * sa * sa + cf * sF * sF)
+		cda = 1.3 * cf * sd * sd
+		cms = -2.0 * ((1.0 - cf) * sa * (0.25 - cf * 0.5) + cf * sF * (0.75 - cf * 0.5) * cos(de))
+	var cl: float = CLa * kf * kf * (1.0 - pl) + plate * pl
 	var cdi := cl * cl * ind * (1.0 - pl)
-	var cd: float = g.cd0 * exp(-0.35 * reK) + 0.008 * cl * cl + cdi + 0.012 * absf(de) + (1.0 - x) * (0.03 + 1.8 * sa * sa)
+	var cd: float = g.cd0 * exp(-0.35 * reK) + 0.008 * cl * cl + cdi + cda * (1.0 if cf <= 0.0 else x) + (1.0 - x) * cds
 	var cn: float = cl * cos(al) + cd * sa
-	var cm: float = (g.cm0 - 0.55 * g.tau * de) * x * (1.0 - pl) - (1.0 - x) * 0.2 * cn
+	var cm: float = (g.cm0 - 0.55 * td) * x * (1.0 - pl) + (1.0 - x) * (cms if cf > 0.0 else -0.2 * cn)
 	# 失速判斷：到達極限攻角前後，附著程度由 1 降到 0
 	var x0 := 1.0 / (1.0 + exp(clamp((absf(ae) - lim) / (1.5 * D2R / (T.sharp / 100.0)), -30.0, 30.0)))
 	return [cl, cd, cm, x0]
@@ -137,7 +153,8 @@ static func coef(g: Dictionary, al: float, de: float, x: float, T: Dictionary, v
 static func limits(g: Dictionary, de: float, T: Dictionary, vref: float) -> Array:
 	var reK: float = clamp(log(vref * g.ch / NU / 130000.0), -1.2, 0.8)
 	var s: float = g.stall + (T.stall * D2R if g.kind == 0 else 0.0)
-	return [s + 2.2 * D2R * reK - 0.25 * g.tau * de, s + 1.2 * g.a0 + 2.2 * D2R * reK * 0.3 + 0.25 * g.tau * de]
+	var td := eff(g, de)
+	return [s + 2.2 * D2R * reK - 0.25 * td, s + 1.2 * g.a0 + 2.2 * D2R * reK * 0.3 + 0.25 * td]
 
 static func _table(g: Dictionary, idx: int, name: String, des: Array, xs: Array, T: Dictionary, vref: float, als: Array) -> String:
 	var three := xs.size() > 1
@@ -193,7 +210,7 @@ static func build(data: Dictionary, T: Dictionary) -> Dictionary:
 		for i in data.eng.size():
 			f += fn("rc/vi%d" % i, mul([V(FT * T.wash / 100.0), "<max>" + V(0) + P("propulsion/engine[%d]/prop-induced-velocity_fps" % i) + "</max>"]))
 			# 滑流旋轉 = 0.6·Q/(ρ·A·(V+vi)·R²)
-			f += fn("rc/sw%d" % i, "<quotient>" + mul([V(0.3 * 1.3558179 / (area * R * R) * T.swirl / 100.0), "<max>" + V(0) + "<abs>" + P("propulsion/engine[%d]/propeller-torque-ftlb" % i) + "</abs>" + "</max>"]) + mul([P("rc/hr"), "<max>" + V(2) + add([P("rc/u"), P("rc/vi%d" % i)]) + "</max>"]) + "</quotient>")
+			f += fn("rc/sw%d" % i, "<quotient>" + mul([V(0.3 * 1.3558179 / (area * R * R) * T.swirl / 100.0 * sp.get("swirl", 1.0)), "<max>" + V(0) + "<abs>" + P("propulsion/engine[%d]/propeller-torque-ftlb" % i) + "</abs>" + "</max>"]) + mul([P("rc/hr"), "<max>" + V(2) + add([P("rc/u"), P("rc/vi%d" % i)]) + "</max>"]) + "</quotient>")
 			pass
 	var S6 := [[], [], [], [], [], []]            # X Y Z L M N
 	var wing_cl := []; var wing_S := 0.0; var sep := []
@@ -245,7 +262,7 @@ static func build(data: Dictionary, T: Dictionary) -> Dictionary:
 		else:
 			f += fn(N + "/al", mul([V(1 / D2R), af]))
 			if de != "" and g.tau > 0:
-				f += fn(N + "/de", de); des = [-dm * 1.15, -dm * 0.5, 0.0, dm * 0.5, dm * 1.15]
+				f += fn(N + "/de", de); des = [-dm * 1.15, -dm * 0.5, 0.0, dm * 0.5, dm * 1.15] if g.cf <= 0.0 else [-dm * 1.15, -dm * 0.75, -dm * 0.45, -dm * 0.2, 0.0, dm * 0.2, dm * 0.45, dm * 0.75, dm * 1.15]
 		f += fn(N + "/x0", _table(g, 3, N, des, [1.0], T, vref, als1))
 		lags.append([N + "/x0", N + "/x", N + "/Vl", 1.0 / (5.0 * g.ch)])
 		props.append("p%d/x" % i)

@@ -12,7 +12,7 @@ const L_GUIDE := 4
 
 var DEF := {"ctrl": "stick", "assistLvl": 70, "assist": true, "as": {"route": true, "stall": true, "coord": true, "roll": true, "reverse": false, "marker": true},
 	"site": "zhutian", "paint": "yellow", "plane": "trainer", "mode": 2, "rate": 80, "expo": 30, "wind": 2, "gust": 30, "qual": 1, "vol": 50, "cam": 1, "pip": 1,
-	"pad": false, "map": {"ail": [0, false], "ele": [1, true], "thr": [2, true], "rud": [3, false], "mode": [-1, false]}, "fmode": "stab", "done": {}, "practice": {}, "tune": {}}
+	"pad": false, "map": {"ail": [0, false], "ele": [1, true], "thr": [2, true], "rud": [3, false], "mode": [-1, false]}, "fmode": "stab", "done": {}, "practice": {}, "tune": {}, "sport3d": false}
 var cfg := {}
 var planes: Array = []
 var cats: Array = []
@@ -102,6 +102,7 @@ func _load_cfg() -> void:
 	for k in ["as", "map"]:
 		var d: Dictionary = DEF[k].duplicate(true); d.merge(cfg[k], true); cfg[k] = d
 	if not FileAccess.file_exists("res://data/%s.json" % cfg.plane): cfg.plane = "trainer"
+	if not cfg.sport3d: cfg.tune.erase("sport"); cfg.sport3d = true      # 特技機改成 3D 機，舊的微調倍率不再適用
 
 func save() -> void:
 	var f := FileAccess.open("user://rcsim.json", FileAccess.WRITE)
@@ -343,14 +344,17 @@ func read_input(dt: float) -> void:
 		var v: float = pad_axes[int(cfg.map.mode[0])]
 		st = (-v if cfg.map.mode[1] else v) > 0
 	if st != input.stab or ui.bMode.text == "自穩" and not ui.get("mode_init", false): input.stab = st; update_mode_btn(); ui.mode_init = true
+	# 3D 機在手動模式一律全舵量（要減少舵角用「微調」），防失速與協調轉彎輔助也不介入
+	var free3d: bool = fm != null and fm.spec.get("aero3d", false) and not input.stab
+	if free3d: rate = 1.0
 	input.rate = rate
 	input.ail = expo(clamp(ail, -1.0, 1.0)) * rate
 	input.ele = expo(clamp(ele, -1.0, 1.0)) * rate
 	input.rud = expo(clamp(rud, -1.0, 1.0)) * rate
 	# ---- 輔助模式 ----
 	var A := assist_on()
-	input.assistStall = A and cfg.as.stall
-	input.assistCoord = A and cfg.as.coord
+	input.assistStall = A and cfg.as.stall and not free3d
+	input.assistCoord = A and cfg.as.coord and not free3d
 	input.assistLvl = cfg.assistLvl / 100.0
 	if fm and A:
 		var e := fm.euler()
@@ -1214,6 +1218,7 @@ func start_free() -> void:
 	ui.bAir.visible = true; ui.bReset.visible = true; ui.bReset.text = "重置"; ui.bTune.visible = fm is JsbModel
 	_layout()
 	show_screen(""); layout_pip(); resume()
+	if fm.spec.get("aero3d", false) and cfg.fmode == "stab": toast("3D 特技機", "按上方「自穩」切到手動，才有全舵角與吊機、刀鋒等 3D 動作", 5.0)
 
 func where(f: String) -> String:
 	var v := f == "thr" or f == "ele"
@@ -1586,14 +1591,14 @@ func build_tune() -> void:
 		if tinfo.hidden(k): continue
 		if t[1] != cat: cat = t[1]; _h3(v, cat)
 		var I := tinfo
-		var def := float(t[6]); var u0 := I.unit(k, def)
-		var ua := I.unit(k, t[3]); var ub := I.unit(k, t[4]); var lo := minf(ua, ub); var hi := maxf(ua, ub)
+		var def := float(t[6]); var u0 := I.unit(k, def); var p1 := I.top(k, t[4])
+		var ua := I.unit(k, t[3]); var ub := I.unit(k, p1); var lo := minf(ua, ub); var hi := maxf(ua, ub)
 		var step := I.step_of(k, lo, hi)
 		# 刻度對齊預設值，按 ＋／－ 時預設值一定選得到
 		var o0 := snappedf(u0, pow(10.0, -I.meta(k)[1]))
 		lo = o0 - floorf((o0 - lo) / step + 1e-4) * step; hi = o0 + floorf((hi - o0) / step + 1e-4) * step
 		var cur := I.unit(k, float(tune_of(cfg.plane).get(k, def)))
-		var s: HSlider = K.slider(v, t[2], lo, hi, step, cur, func(x): return I.fmt(k, x), func(x): _tune_set(k, def if absf(x - o0) < step * 0.5 else I.pct(k, x, t[3], t[4]), def))
+		var s: HSlider = K.slider(v, t[2], lo, hi, step, cur, func(x): return I.fmt(k, x), func(x): _tune_set(k, def if absf(x - o0) < step * 0.5 else I.pct(k, x, t[3], p1), def))
 		var row: HBoxContainer = s.get_parent(); row.custom_minimum_size.y = 36
 		row.get_child(0).custom_minimum_size.x = 104
 		var val: Label = row.get_child(2); val.custom_minimum_size.x = 92; val.add_theme_font_override("font", K.font_b); val.add_theme_font_size_override("font_size", 15)

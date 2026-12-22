@@ -190,7 +190,7 @@ func unit(k: String, p: float) -> float:
 		"ail": return sp.ail.max * f
 		"ele": return base.ele * f
 		"rud": return sp.fin.max * f
-		"servo": return 0.13 / f
+		"servo": return 60.0 / sp.get("servo", 460.0) / f
 		"power", "sag", "wash":
 			var t := T0.duplicate(); t[k] = p
 			var r := thrust(t, 0.0)
@@ -210,6 +210,11 @@ func pct(k: String, u: float, lo: float, hi: float) -> float:
 		if (unit(k, m) < u) == up: a = m
 		else: b = m
 	return (a + b) / 2.0
+
+# 舵角上限 60°：大舵面的飛機不會被調到不合理的角度
+func top(k: String, hi: float) -> float:
+	var b: float = {"ail": sp.ail.max, "ele": base.ele, "rud": sp.fin.max}.get(k, 0.0)
+	return minf(hi, 6000.0 / b) if b > 0.0 else hi
 
 # [單位, 小數位數, 名稱補充]；空字串＝沒有實際單位，維持百分比
 func meta(k: String) -> Array:

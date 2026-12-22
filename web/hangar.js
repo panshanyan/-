@@ -9,7 +9,7 @@ const VMAX = {trainer: 20.3, sport: 24.3, glider: 22, c119: 24.3, f16: 37.5, f18
 export const CATS = [['all', '全部'], ['basic', '基本'], ['prop', '螺旋槳戰機'], ['jet', '噴射機'], ['cargo', '運輸機']];
 export const INFO = {
   trainer: { desc: '上單翼教練機，反應溫和、失速也不兇。教學和考照都用這架。', easy: 90, agile: 35, cat: 'basic' },
-  sport: { desc: '大舵面、推力比重量大，翻滾很快。手動模式下不會自己改平。', easy: 35, agile: 95, cat: 'basic' },
+  sport: { desc: '全翼展大副翼、50° 舵角、推力是重量的 2 倍多，可以吊機、刀鋒飛行。切到手動模式才能發揮。', easy: 20, agile: 100, cat: 'basic' },
   glider: { desc: '翼展長、阻力小，關掉油門還能飄很久。轉彎要提早壓。', easy: 65, agile: 18, cat: 'basic' },
   c119: { desc: '雙發雙尾桁運輸機。又重又大，加速和減速都慢，進場要提早準備。', easy: 50, agile: 30, cat: 'cargo' },
 };

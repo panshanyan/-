@@ -361,7 +361,7 @@ func control(dt: float, ctrl: Dictionary) -> void:
 	_mv("ail", ail + trim.ail, s.ail.max, dt); _mv("ele", ele + trim.ele, s.tail.get("max", 25.0), dt); _mv("rud", rud + trim.rud, s.fin.max, dt)
 
 func _mv(k: String, cmd: float, mx: float, dt: float) -> void:   # 伺服機 60°/0.13 s
-	var st := 460.0 / mx * dt
+	var st: float = spec.get("servo", 460.0) / mx * dt
 	var d: float = clamp(cmd, -1.15, 1.15) - surf[k]
 	surf[k] += clamp(d, -st, st)
 
