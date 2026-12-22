@@ -52,9 +52,15 @@ jobs:
           git init -q jsbsim && git -C jsbsim fetch -q --depth 1 https://github.com/JSBSim-Team/jsbsim $JSBSIM && git -C jsbsim checkout -q FETCH_HEAD
           git clone -q --depth 1 -b godot-4.5-stable https://github.com/godotengine/godot-cpp
           cd .. && NDK=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}; O=../godot/native
-          cmake -G Ninja -S . -B /tmp/nl -DCMAKE_BUILD_TYPE=Release && cmake --build /tmp/nl --target rcjsb && cp /tmp/nl/librcjsb.so $O/librcjsb.linux.x86_64.so
-          cmake -G Ninja -S . -B /tmp/na -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_static && cmake --build /tmp/na --target rcjsb && cp /tmp/na/librcjsb.so $O/librcjsb.android.arm64.so
-          cmake -G Ninja -S . -B /tmp/nw -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc-posix -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++-posix -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres && cmake --build /tmp/nw --target rcjsb && cp /tmp/nw/librcjsb.dll $O/librcjsb.windows.x86_64.dll
+          cmake -G Ninja -S . -B /tmp/na -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_static
+          cmake --build /tmp/na --target rcjsb -- -k 0
+          cp /tmp/na/librcjsb.so $O/librcjsb.android.arm64.so
+          cmake -G Ninja -S . -B /tmp/nl -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/nl --target rcjsb -- -k 0
+          cp /tmp/nl/librcjsb.so $O/librcjsb.linux.x86_64.so
+          cmake -G Ninja -S . -B /tmp/nw -DCMAKE_BUILD_TYPE=Release -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc-posix -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++-posix -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres
+          cmake --build /tmp/nw --target rcjsb -- -k 0
+          cp /tmp/nw/librcjsb.dll $O/librcjsb.windows.x86_64.dll
           rm -rf ext
       - name: Check native
         run: |
