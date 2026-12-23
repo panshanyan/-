@@ -4,7 +4,8 @@ extends Node3D
 
 const PILOT_X := 16.0
 const PILOT_Z := 0.0
-const PILOT := Vector3(16, 1.7, 0)
+const PILOT_STD := Vector3(16, 1.7, 0)
+static var PILOT := PILOT_STD          # 飛手眼睛位置；3DGS 場地可在 world_*.json 另外指定
 const SUN_DIR := Vector3(-0.45, 0.72, 0.53)
 static var runway_w := 15.0
 
@@ -14,6 +15,14 @@ var sock: Node3D
 var sun: DirectionalLight3D
 var env: Environment
 var site := ""
+var obst: Array = []           # 3DGS 場地的碰撞體：{name, x, z, r | hx, hz, y0, y1}
+var start_z := 50.0            # 地面起飛點
+var splat: Splats              # 3DGS 大窗
+var splat_pip: Splats          # 3DGS 小窗（鏡頭不同，要各自排序）
+const L_SPLAT := 8
+const L_SPLAT_PIP := 16
+
+static func is_splat(k: String) -> bool: return FileAccess.file_exists("res://data/splat_%s.bin" % k)
 
 const SKY_SHADER := """
 shader_type sky;
@@ -36,7 +45,10 @@ void sky() {
 
 func build(site_key: String, hi: bool) -> void:
 	site = site_key
-	runway_w = 15.0 if site == "zhutian" else 12.0
+	var info: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/world_%s.json" % site))
+	runway_w = info.get("runway_w", 15.0 if site == "zhutian" else 12.0)
+	var pe: Array = info.get("pilot", [PILOT_STD.x, PILOT_STD.y, PILOT_STD.z]); PILOT = Vector3(pe[0], pe[1], pe[2])
+	start_z = info.get("start_z", 50.0); obst = info.get("obst", [])
 	# 天空、環境光、霧（和網頁版顏色一致）
 	var sm := ShaderMaterial.new(); var sh := Shader.new(); sh.code = SKY_SHADER; sm.shader = sh
 	sm.set_shader_parameter("sun_dir", SUN_DIR.normalized())
@@ -59,7 +71,12 @@ func build(site_key: String, hi: bool) -> void:
 	sun.directional_shadow_max_distance = 60.0; sun.shadow_bias = 0.015; sun.shadow_normal_bias = 0.8; sun.shadow_blur = 1.0
 	sun.directional_shadow_blend_splits = true
 	add_child(sun)
-	# 場地模型
+	if is_splat(site): _build_splat(hi)
+	else: _build_glb(hi)
+	_build_clouds(info, hi)
+
+# 一般場地：網頁版匯出的 GLB
+func _build_glb(hi: bool) -> void:
 	var scene: PackedScene = load("res://models/world_%s.glb" % site)
 	var root := scene.instantiate(); add_child(root)
 	var stack: Array = [root]
@@ -88,8 +105,8 @@ func build(site_key: String, hi: bool) -> void:
 				m.vertex_color_use_as_albedo = true; m.vertex_color_is_srgb = false
 				m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 		biggest.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# 雲
-	var info: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/world_%s.json" % site))
+
+func _build_clouds(info: Dictionary, hi: bool) -> void:
 	trees = info.trees
 	for t in trees:
 		var k := Vector2i(floori(t[0] / 20.0), floori(t[1] / 20.0))
@@ -99,6 +116,7 @@ func build(site_key: String, hi: bool) -> void:
 	var cmat := StandardMaterial3D.new()
 	cmat.albedo_texture = ctex; cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	cmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED; cmat.billboard_keep_scale = true; cmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	if splat: cmat.render_priority = -20          # 雲在 3DGS 後面
 	var cq := QuadMesh.new(); cq.size = Vector2(1, 1)
 	var n_cl: int = info.clouds.size() if hi else 22
 	for i in n_cl:
@@ -107,6 +125,44 @@ func build(site_key: String, hi: bool) -> void:
 		mi.position = Vector3(c[0], c[1], c[2]); mi.scale = Vector3(c[3], c[4], 1)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mi)
+
+# 3DGS 場地：真實掃描的場景＋外圍用公式地形補滿
+func _build_splat(hi: bool) -> void:
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR; env.tonemap_exposure = 1.0      # 照片顏色照原樣顯示
+	splat = Splats.new(); add_child(splat)
+	if not splat.setup(site, 1.0 if hi else 0.45, L_SPLAT): splat.queue_free(); splat = null
+	splat_pip = Splats.new(); add_child(splat_pip)
+	if not splat_pip.setup(site, 0.4 if hi else 0.25, L_SPLAT_PIP): splat_pip.queue_free(); splat_pip = null
+	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var ring := [0.0, 40.0, 80.0, 120.0, 160.0, 200.0, 260.0, 330.0, 420.0, 540.0, 700.0, 900.0, 1200.0, 1600.0, 2200.0, 3200.0]
+	var seg := 72
+	for r in ring:
+		for a in seg:
+			var x: float = cos(a * TAU / seg) * r; var z: float = sin(a * TAU / seg) * r
+			var g := 0.5 + 0.5 * sin(x * 0.021 + 2.0 * cos(z * 0.017))
+			st.set_color(Color(0.16, 0.2, 0.1).lerp(Color(0.1, 0.17, 0.08), g).lerp(Color(0.2, 0.2, 0.17), clampf(1.0 - r / 130.0, 0.0, 1.0)))
+			st.set_normal(Vector3.UP)
+			st.add_vertex(Vector3(x, Terrain.height(x, z) - (1.2 if r < 250.0 else 0.0), z))
+	for i in ring.size() - 1:
+		for a in seg:
+			var b := (a + 1) % seg; var u := i * seg; var v := (i + 1) * seg
+			for k in [u + a, v + a, v + b, u + a, v + b, u + b]: st.add_index(k)
+	var gm := StandardMaterial3D.new(); gm.vertex_color_use_as_albedo = true; gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; gm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mi := MeshInstance3D.new(); mi.mesh = st.commit(); mi.material_override = gm; mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(mi)
+
+func splat_tick(c: Vector3, pip: bool, pc: Vector3) -> void:
+	if splat: splat.tick(c)
+	if splat_pip and pip: splat_pip.tick(pc)
+
+# 撞到樹或 3DGS 場地的建物：回傳名稱，沒撞到回傳空字串
+func hit(p: Vector3) -> String:
+	if tree_hit(p): return "樹"
+	for o in obst:
+		if p.y < o.y0 or p.y > o.y1: continue
+		if o.has("r"):
+			if Vector2(p.x - o.x, p.z - o.z).length() < o.r: return o.name
+		elif absf(p.x - o.x) < o.hx and absf(p.z - o.z) < o.hz: return o.name
+	return ""
 
 func _multimesh(mi: MeshInstance3D, ex: Dictionary) -> void:
 	var mats: Array = ex.mm

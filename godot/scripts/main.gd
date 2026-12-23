@@ -187,7 +187,7 @@ func omega() -> float:
 func reset_plane(air: bool, o := {}) -> void:
 	clear_debris()
 	var heading: float = o.get("heading", 0.0)
-	fm.reset(o.get("x", 0.0), o.get("z", 50.0), heading)
+	fm.reset(o.get("x", 0.0), o.get("z", world.start_z), heading)
 	if air:
 		fm.pos = Vector3(o.get("x", 0.0), o.get("y", 45.0), o.get("z", 60.0))
 		fm.vel = (fm.q * Vector3(0, 0, -1)) * fm.spec.vref * 1.05
@@ -383,7 +383,9 @@ func _physics_process(dt: float) -> void:
 	if hangar.is_open or paused or game.mode == null: return
 	if not fm.crashed: last_vel = fm.vel; ground.follow(fm.pos)
 	fm.step(dt, input)
-	if not fm.crashed and not fm.on_ground and world.tree_hit(fm.pos): fm.crash("撞到樹了")
+	if not fm.crashed and (not fm.on_ground or world.obst.size() > 0):
+		var hn := world.hit(fm.pos)
+		if hn != "": fm.crash("撞到%s了" % hn)
 	if fm.pos.length_squared() > 2900 * 2900 and not fm.crashed: fm.crash("飛出邊界")
 	if ((game.mode == "tut" and game.lesson.get("groundOnly", false)) or (game.mode == "exam" and examiner.ground_only())) and not fm.crashed:
 		var gy := Terrain.height(fm.pos.x, fm.pos.z) + fm.gear_h + 0.02          # 留給起落架伸縮的空間
@@ -426,7 +428,7 @@ func _process(dt: float) -> void:
 	# 地面圓影（低畫質）與陰影跟著飛機
 	var gh := Terrain.height(fm.pos.x, fm.pos.z)
 	var h_above := fm.pos.y - gh
-	ui.blob.visible = not fm.crashed and h_above < 60 and cfg.qual == 0
+	ui.blob.visible = not fm.crashed and h_above < 60 and (cfg.qual == 0 or world.splat != null)
 	if ui.blob.visible:
 		ui.blob.position = Vector3(fm.pos.x, gh + 0.006, fm.pos.z)
 		var sc: float = fm.spec.span * 0.45 * (1 + h_above * 0.02)
@@ -507,13 +509,14 @@ func update_camera(dt: float) -> void:
 	var show_plane := not fm.crashed
 	mdl.visible = show_plane
 	run_cam(int(cfg.cam), cam, cam_st, dt)
-	cam.cull_mask = L_WORLD | (0 if int(cfg.cam) == 2 else L_PLANE)
+	cam.cull_mask = L_WORLD | World.L_SPLAT | (0 if int(cfg.cam) == 2 else L_PLANE)
 	if pip_active():
 		var r := pip_rect()
 		# 考照模式的第三人稱小窗改用機身後方追尾視角（搭配航線指示）
 		run_cam((0 if game.mode == "exam" else 3) if int(cfg.pip) == 1 else 2, pip_cam, pip_st, dt, r.size.x / r.size.y)
-		pip_cam.cull_mask = L_WORLD | L_GUIDE | (0 if int(cfg.pip) == 2 else L_PLANE)
+		pip_cam.cull_mask = L_WORLD | World.L_SPLAT_PIP | L_GUIDE | (0 if int(cfg.pip) == 2 else L_PLANE)
 		ui.pipL.text = "機尾視角 · 航線指示" if game.mode == "exam" and int(cfg.pip) == 1 else PIPS[int(cfg.pip)] + "視角"
+	world.splat_tick(cam.global_position, pip_active(), pip_cam.global_position)
 	if game.mode == "exam": update_guides(dt)
 
 func pip_rect() -> Rect2:
@@ -1233,7 +1236,12 @@ func open_lesson(L: Dictionary) -> void:
 	var i := LESSONS.find(L)
 	dlg("第 %d 課：%s %s" % [i + 1, L.icon, L.name], fill(L.intro), [["返回", func(): show_screen("tutList")], ["開始練習", start_lesson.bind(L), true]])
 
+# 3DGS 測試場地只給自由模式用：教學與考照的航線是照一般場地設計的
+func _need_std_site() -> void:
+	if world.splat != null: cfg.site = "zhutian"; save(); change_site()
+
 func start_lesson(L: Dictionary) -> void:
+	_need_std_site()
 	game.mode = "tut"; game.lesson = L; game.single = null
 	exam_plane()
 	var s: Dictionary = L.setup
@@ -1308,6 +1316,7 @@ func open_practice(i: int) -> void:
 
 # single = null：測驗模式（全部科目連續）；single = 索引：練習模式（單一科目）
 func start_exam(single = null) -> void:
+	_need_std_site()
 	game.mode = "exam"; game.lesson = null; game.single = single
 	exam_plane()
 	reset_plane(false, {"z": ITEMS[0].setup.z})
@@ -1480,7 +1489,8 @@ func build_menu() -> void:
 	if JsbModel.available() and not game.mode in ["tut", "exam"]:
 		var tb := K.btn(v, "飛行參數微調" + ("（已調整 %d 項）" % tune_of(cfg.plane).size() if tune_of(cfg.plane).size() else "（預設值）"), open_tune); tb.custom_minimum_size.y = 44
 	_h3(v, "飛行場地")
-	_opts(v, [["zhutian", "竹田飛行場", "依空拍圖概略重建：水泥跑道、直升機坪、停車場、河道"], ["std", "標準練習場", "柏油跑道、機棚、池塘"]], "site", change_site)
+	_opts(v, [["zhutian", "竹田飛行場", "依空拍圖概略重建：水泥跑道、直升機坪、停車場、河道"], ["std", "標準練習場", "柏油跑道、機棚、池塘"],
+		["tower", "水塔賽道（3DGS 測試）", "大鵬灣空拍掃描的真實場景，自由模式專用；教學與考照會自動換回竹田"]], "site", change_site)
 	_h3(v, "輔助模式")
 	K.slider(v, "輔助強度", 0, 100, 10, cfg.assistLvl, func(x): return "0%（只提示）" if x == 0 else "%d%%" % x, func(x): cfg.assistLvl = x; save())
 	_mini(v, "強度越高，轉彎點自動壓副翼、補升降舵、失速保護、協調轉彎、滑跑修正的力道越大；調低可以逐步自己接手。").custom_minimum_size.x = cw
@@ -1925,6 +1935,17 @@ func _autotest(dir: String) -> void:
 		fm.q = Quaternion(Vector3(1, 0, 0), -0.8); fm.vel = fm.q * Vector3(0, 0, -14)
 		await get_tree().create_timer(1.6).timeout; await _shot(dir, "t_crash"); print("墜機 ", fm.crash_info, " 碎片 ", debris.size())
 		for dd in debris: if dd.get("body", false): print("  碎片高度 %.2f 速度 %.2f" % [dd.n.position.y, dd.n.linear_velocity.length()])
+		get_tree().quit(); return
+	if OS.get_environment("RCGD_SPLAT") != "":
+		cfg.site = OS.get_environment("RCGD_SPLAT"); change_site(); cfg.wind = 0; apply_wind()
+		start_free(); set_cam(1); print("3DGS：", world.splat.n if world.splat else 0, " 片，排序 ", world.splat.sort_ms if world.splat else 0.0, " ms")
+		await get_tree().create_timer(1.0).timeout; paused = true; await _shot(dir, "s_ground")
+		for v in [["s_air", {"x": 0.0, "y": 12.0, "z": 30.0}], ["s_high", {"x": 40.0, "y": 30.0, "z": 90.0, "heading": 0.6}]]:
+			paused = false; reset_plane(true, v[1]); set_cam(0); await get_tree().create_timer(0.7).timeout; paused = true; await _shot(dir, v[0])
+			paused = false; set_cam(1); await get_tree().create_timer(0.2).timeout; paused = true; await _shot(dir, v[0] + "_gnd")
+		if world.splat: print("排序 ", world.splat.sort_ms, " ms")
+		paused = false; open_menu(); await get_tree().process_frame; ui.menuScroll.scroll_vertical = 130; await _shot(dir, "s_menu")
+		start_lesson(LESSONS[0]); print("教學場地：", cfg.site)
 		get_tree().quit(); return
 	if OS.get_environment("RCGD_QUICK") != "":
 		start_free(); await get_tree().create_timer(1.0).timeout; await _shot(dir, "q_ground")

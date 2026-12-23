@@ -15,3 +15,9 @@
 - 飛機設定檔由 `scripts/jsb_builder.gd` 依 `data/<機型>.json` 和「飛行參數微調」現場產生，寫到 `user://jsb/`。
 - **Jolt**（Godot 內建）負責機身碰撞、擦地、墜機碎片與地面偵測；起落架是彈簧阻尼模型（`native/src/rcjsb.cpp`）。
 - 測試：`tests/jsb_trim.gd`（配平）、`jsb_fly.gd`（試飛）、`jsb_taxi.gd`（陣風滑行、極端參數）、`jsb_ground.gd`（落地與碰撞）。
+
+## 3DGS 場地
+
+- `scripts/splats.gd`：3DGS 渲染（資料貼圖＋背景執行緒排序，Mobile 渲染器可用）；大窗、小窗各一份、各自排序。
+- 新增場地：用 Brush 等工具訓練並匯出 PLY（球諧 0 階、約 40 萬片），再跑 `tools/splat2rc.py 場景.ply 對位.json 代號 godot/data`，並加上 `data/world_<代號>.json`（跑道寬、起飛點、飛手位置、碰撞體）。
+- 對位矩陣由空拍機 GPS 紀錄（SRT）算出真實公尺，再用路面調平。目前的 `tower` 是大鵬灣水塔測試場地。
