@@ -1,4 +1,6 @@
-# 設定頁：左邊分頁、右邊內容，標題列（回主畫面／完成）固定在上方
+# 設定頁
+#  電腦版：左邊分頁、右邊內容，標題列（回主畫面／完成）固定在上方
+#  手機版：左手邊整排大分頁、中間內容用滿整個高度、右手邊是繼續飛行與還原，兩隻拇指都按得到
 #  每頁只放同一類設定，說明只顯示目前選到的那一項；改了立刻生效並存檔
 class_name SettingsPage
 extends ColorRect
@@ -15,6 +17,10 @@ const WIZ := [["thr", "把油門推到最高"], ["ail", "把副翼往右打到�
 const SIDE_W := 112.0
 
 var app
+var ph := false                     # 手機版面
+var act: Control                    # 手機版右側按鈕欄
+var b_reset: Button
+var tw_ := 84.0                     # 每列左邊名稱的寬度
 var tab := "fly"
 var side: VBoxContainer
 var pane: ScrollContainer
@@ -32,7 +38,8 @@ var wiz_back := false               # 等搖桿放回原位
 var wiz_l: Label
 
 func build(a) -> void:
-	app = a; color = Color(0.024, 0.04, 0.063, 0.88); K.full(self); mouse_filter = Control.MOUSE_FILTER_IGNORE; visible = false
+	app = a; ph = not a.desktop; tw_ = 72.0 if ph else 84.0; color = Color(0.024, 0.04, 0.063, 0.88); K.full(self); mouse_filter = Control.MOUSE_FILTER_IGNORE; visible = false
+	if ph: _build_phone(); return
 	var top := K.hbox(self, 8); top.anchor_right = 1; top.offset_left = 18; top.offset_right = -14; top.offset_top = 7; top.offset_bottom = 47
 	K.lbl(top, "設定", 21, true).vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	msg = K.lbl(top, "", 13, true, Color("ffd54f")); msg.size_flags_horizontal = Control.SIZE_EXPAND_FILL; msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; msg.clip_text = true
@@ -43,30 +50,55 @@ func build(a) -> void:
 	v = K.vbox(K.margin(pane, 0, 0, 18, 0), 0)
 	visibility_changed.connect(func(): if visible: refresh())
 
+func _build_phone() -> void:
+	color.a = 0.93
+	side = K.vbox(self, 6)
+	pane = K.scroll(self); app.ui.menuScroll = pane
+	v = K.vbox(K.margin(pane, 0, 0, 14, 0), 0)
+	act = Control.new(); act.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(act)
+	app.ui.bHome = K.btn(act, "主畫面", app.go_home, 15, 50)
+	b_reset = K.btn(act, "還原\n本頁", func(): pass, 15, 58); b_reset.set_meta("tap", _reset.bind(b_reset))
+	msg = K.wrap(K.lbl(act, "", 14, true, Color("ffd54f"))); msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; msg.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	var go := K.btn(act, "完成", app._menu_go, 18, 100); K.set_btn_on(go, true); app.ui.bGo_l = go
+	visibility_changed.connect(func(): if visible: refresh())
+
+func _layout_phone(W: float, H: float) -> void:
+	var L: float = app.safe.x + 10; var R: float = app.safe.y + 10
+	side.position = Vector2(L, 8); side.size = Vector2(96, 0)
+	pane.position = Vector2(L + 96 + 10, 8); pane.size = Vector2(W - pane.position.x - R - 88 - 6, H - 8)
+	cw = pane.size.x - 8
+	act.position = Vector2(W - R - 88, 0); act.size = Vector2(88, H)
+	for it in [[app.ui.bHome, 8, 50], [b_reset, 66, 58], [msg, 130, H - 130 - 118], [app.ui.bGo_l, H - 112, 102]]:
+		it[0].position = Vector2(0, it[1]); it[0].size = Vector2(88, it[2]); it[0].custom_minimum_size = Vector2(88, it[2])
+
 func layout() -> void:
 	var W: float = app.root.size.x; var H: float = app.root.size.y
+	if ph: _layout_phone(W, H); return
 	side.position = Vector2(12, 54); side.size = Vector2(SIDE_W, 0)
 	pane.position = Vector2(12 + SIDE_W + 12, 54); pane.size = Vector2(W - pane.position.x - 10, H - 54)
 	cw = pane.size.x - 10
 
 func refresh() -> void:
 	layout()
-	app.ui.bGo_l.text = "繼續飛行" if app.game.mode != null else "完成"
+	app.ui.bGo_l.text = ("繼續\n飛行" if ph else "繼續飛行") if app.game.mode != null else "完成"
 	app.ui.bHome.visible = app.game.mode != null
 	K.clear(side)
 	var n := TABS.size() - (0 if app.desktop else 1)
 	var h: float = clampf((app.root.size.y - 62.0) / n - 4.0, 30.0, 42.0)
+	var w := SIDE_W
+	if ph: w = 96.0; h = clampf((app.root.size.y - 16.0 + 6.0) / n - 6.0, 44.0, 64.0)
 	for i in n:
 		var k: String = TABS[i][0]; var sel := k == tab
 		var cd := K.card(side, K.sbox(Color(1, 0.48, 0.1, 0.9) if sel else Color(1, 1, 1, 0.06), 10, Color(0, 0, 0, 0), 0, Vector4(0, 6, 0, 12)))
-		cd[0].custom_minimum_size = Vector2(SIDE_W, h)
-		var l := K.lbl(cd[1], TABS[i][1], 15, sel, Color(1, 1, 1, 1.0 if sel else 0.8)); l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER; l.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		cd[0].custom_minimum_size = Vector2(w, h)
+		var l := K.lbl(cd[1], TABS[i][1], 17 if ph else 15, sel, Color(1, 1, 1, 1.0 if sel else 0.8)); l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER; l.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		K.tap(cd[0], open_tab.bind(k))
 	var y := pane.scroll_vertical
 	K.clear(v); bars = {}; pad_l = null; wiz_l = null; curve = null
 	v.custom_minimum_size.x = cw
 	call("_tab_" + tab)
-	if KEYS.has(tab): _reset_btn()
+	if ph: b_reset.visible = KEYS.has(tab); b_reset.text = "還原\n本頁"; b_reset.set_meta("sure", null)
+	elif KEYS.has(tab): _reset_btn()
 	pane.set_deferred("scroll_vertical", y)
 
 func open_tab(k: String) -> void:
@@ -84,7 +116,7 @@ func _group(title := "") -> VBoxContainer:
 	return g
 
 func _note(g: Node, t: String) -> Label:
-	var l := K.wrap(K.lbl(g, t, 12, false, Color(1, 1, 1, 0.62)), cw - 24); l.add_theme_constant_override("line_spacing", 2)
+	var l := K.wrap(K.lbl(g, t, 13 if ph else 12, false, Color(1, 1, 1, 0.7 if ph else 0.62)), cw - 24); l.add_theme_constant_override("line_spacing", 2)
 	var gap := Control.new(); gap.custom_minimum_size.y = 6; gap.mouse_filter = Control.MOUSE_FILTER_IGNORE; g.add_child(gap)
 	return l
 
@@ -95,16 +127,16 @@ static func _same(a, b) -> bool:
 
 # 分段按鈕：opts＝[[值, 名稱, 說明?], ...]，說明只顯示選到的
 func _seg(g: Node, title: String, opts: Array, cur, cb: Callable) -> void:
-	var row := K.hbox(g, 10); row.custom_minimum_size.y = 46
-	var n := K.lbl(row, title, 15); n.custom_minimum_size.x = 84; n.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	var row := K.hbox(g, 10); row.custom_minimum_size.y = 60 if ph else 46
+	var n := K.lbl(row, title, 16 if ph else 15); n.custom_minimum_size.x = tw_; n.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	var box := K.panel(row, K.sbox(Color(0, 0, 0, 0.32), 10, Color(0, 0, 0, 0), 0, Vector4(3, 3, 3, 3)))
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL; box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var h := K.hbox(box, 3); var note := ""
 	for o in opts:
 		var sel := _same(o[0], cur)
 		var cd := K.card(h, K.sbox(K.ORANGE if sel else Color(1, 1, 1, 0.05), 8))
-		cd[0].custom_minimum_size = Vector2(0, 34); cd[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL; cd[0].size_flags_stretch_ratio = maxf(2.0, str(o[1]).length())
-		var l := K.lbl(cd[1], o[1], 14, sel, Color(1, 1, 1, 1.0 if sel else 0.82)); l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		cd[0].custom_minimum_size = Vector2(0, 46 if ph else 34); cd[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL; cd[0].size_flags_stretch_ratio = maxf(2.0, str(o[1]).length())
+		var l := K.lbl(cd[1], o[1], 16 if ph else 14, sel, Color(1, 1, 1, 1.0 if sel else 0.82)); l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		l.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		if sel and o.size() > 2: note = o[2]
 		K.tap(cd[0], func():
@@ -113,14 +145,14 @@ func _seg(g: Node, title: String, opts: Array, cur, cb: Callable) -> void:
 
 # 開關：整列都可以點
 func _switch(g: Node, title: String, desc: String, on: bool, cb: Callable, dim := false) -> void:
-	var row := K.hbox(g, 10); row.custom_minimum_size.y = 44
+	var row := K.hbox(g, 10); row.custom_minimum_size.y = 58 if ph else 44
 	var t := K.vbox(row, 0); t.size_flags_horizontal = Control.SIZE_EXPAND_FILL; t.alignment = BoxContainer.ALIGNMENT_CENTER
-	K.lbl(t, title, 15)
-	if desc != "": K.wrap(K.lbl(t, desc, 12, false, Color(1, 1, 1, 0.62)), cw - 24 - 60)
-	var sw := Control.new(); sw.custom_minimum_size = Vector2(46, 26); sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER; sw.mouse_filter = Control.MOUSE_FILTER_IGNORE; row.add_child(sw)
+	K.lbl(t, title, 16 if ph else 15)
+	if desc != "": K.wrap(K.lbl(t, desc, 12, false, Color(1, 1, 1, 0.62)), cw - 24 - (72 if ph else 60))
+	var sw := Control.new(); sw.custom_minimum_size = Vector2(56, 32) if ph else Vector2(46, 26); sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER; sw.mouse_filter = Control.MOUSE_FILTER_IGNORE; row.add_child(sw)
 	sw.draw.connect(func():
-		sw.draw_style_box(K.sbox(K.ORANGE if on else Color(1, 1, 1, 0.2), 13), Rect2(0, 0, 46, 26))
-		sw.draw_circle(Vector2(33 if on else 13, 13), 10, Color.WHITE, true, -1.0, true))
+		sw.draw_style_box(K.sbox(K.ORANGE if on else Color(1, 1, 1, 0.2), sw.size.y / 2), Rect2(Vector2.ZERO, sw.size))
+		sw.draw_circle(Vector2(sw.size.x - sw.size.y / 2 if on else sw.size.y / 2, sw.size.y / 2), sw.size.y / 2 - 3, Color.WHITE, true, -1.0, true))
 	if dim: row.modulate.a = 0.4
 	K.tap(row, func():
 		if dim: return
@@ -128,21 +160,23 @@ func _switch(g: Node, title: String, desc: String, on: bool, cb: Callable, dim :
 
 func _slider(g: Node, title: String, mn: float, mx: float, step: float, val: float, fmt: Callable, cb: Callable) -> HSlider:
 	var s := K.slider(g, title, mn, mx, step, val, fmt, func(x): cb.call(x); app.save())
-	var row: HBoxContainer = s.get_parent(); row.custom_minimum_size.y = 44
-	var n: Label = row.get_child(0); n.custom_minimum_size.x = 84; n.add_theme_font_size_override("font_size", 15)
-	var o: Label = row.get_child(2); o.custom_minimum_size.x = 60; o.add_theme_font_override("font", K.font_b); o.add_theme_font_size_override("font_size", 15)
+	var row: HBoxContainer = s.get_parent(); row.custom_minimum_size.y = 58 if ph else 44
+	var n: Label = row.get_child(0); n.custom_minimum_size.x = tw_; n.add_theme_font_size_override("font_size", 16 if ph else 15)
+	var o: Label = row.get_child(2); o.custom_minimum_size.x = 60; o.add_theme_font_override("font", K.font_b); o.add_theme_font_size_override("font_size", 17 if ph else 15)
 	var a := K.btn(row, "−", func(): s.value -= step, 18, 34); row.move_child(a, 1)
 	var b := K.btn(row, "＋", func(): s.value += step, 18, 34); row.move_child(b, 3)
-	for x in [a, b]: x.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	for x in [a, b]: x.custom_minimum_size.x = 48 if ph else 44; x.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	return s
 
 func _reset_btn() -> void:
 	var row := K.hbox(v, 0)
 	var b := K.btn(row, "還原本頁預設值", func(): pass, 13, 36)
-	b.set_meta("tap", func():
-		if not b.has_meta("sure"): b.set_meta("sure", true); b.text = "再按一次就還原"; return
-		for k in KEYS[tab]: app.cfg[k] = app.DEF[k].duplicate(true) if app.DEF[k] is Dictionary else app.DEF[k]
-		app.save(); app.apply_settings(); say("已還原預設值"); refresh())
+	b.set_meta("tap", _reset.bind(b))
+
+func _reset(b: Button) -> void:
+	if not b.has_meta("sure"): b.set_meta("sure", true); b.text = "再按\n確認" if ph else "再按一次就還原"; return
+	for k in KEYS[tab]: app.cfg[k] = app.DEF[k].duplicate(true) if app.DEF[k] is Dictionary else app.DEF[k]
+	app.save(); app.apply_settings(); say("已還原預設值"); refresh()
 
 func _put(k: String, after := Callable()) -> Callable:
 	return func(x):
@@ -153,7 +187,7 @@ func _put(k: String, after := Callable()) -> Callable:
 func _tab_fly() -> void:
 	var c: Dictionary = app.cfg; var lock: bool = app.game.mode in ["tut", "exam"]
 	var g := _group()
-	var row := K.hbox(g, 12); row.custom_minimum_size.y = 52
+	var row := K.hbox(g, 12); row.custom_minimum_size.y = 60 if ph else 52
 	var tr := TextureRect.new(); tr.texture = app.hangar._thumb("trainer" if lock else c.plane); tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	tr.custom_minimum_size = Vector2(92, 46); tr.size_flags_vertical = Control.SIZE_SHRINK_CENTER; tr.mouse_filter = Control.MOUSE_FILTER_IGNORE; row.add_child(tr)
 	var t := K.vbox(row, 0); t.alignment = BoxContainer.ALIGNMENT_CENTER; t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -162,11 +196,11 @@ func _tab_fly() -> void:
 	K.lbl(t, "教學與考照固定用練習機" if lock else ("微調過 %d 項" % n if n else "飛行參數為預設值"), 12, false, Color(1, 1, 1, 0.62))
 	if not lock:
 		var bs := [K.btn(row, "換飛機", func(): app.open_hangar("menu"), 14, 40)]
-		if JsbModel.available(): bs.append(K.btn(row, "飛行參數微調", app.open_tune, 14, 40))
+		if JsbModel.available(): bs.append(K.btn(row, "參數微調" if ph else "飛行參數微調", app.open_tune, 14, 40))
 		for b in bs: b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	g = _group()
 	var sites := [["zhutian", "竹田飛行場", "依空拍圖概略重建：水泥跑道、直升機坪、停車場、河道。"], ["std", "標準練習場", "柏油跑道、機棚、池塘。"]]
-	if not lock: sites.append(["tower", "水塔賽道（3DGS）", "大鵬灣空拍掃描的真實場景，只能用在自由模式。"])
+	if not lock: sites.append(["tower", "水塔 3DGS" if ph else "水塔賽道（3DGS）", "大鵬灣空拍掃描的真實場景，只能用在自由模式。"])
 	_seg(g, "場地", sites, c.site, func(x): c.site = x; app.change_site())
 	_seg(g, "飛行模式", [["stab", "水平自穩", "放開搖桿會自動改平，坡度最多 50°、俯仰最多 30°。"], ["manual", "全手動", "搖桿直接控制舵面，不會自動改平。練考照建議用這個。"]], c.fmode, _put("fmode"))
 	_seg(g, "視角", [[1, "地面目視"], [0, "第三人稱"], [2, "第一人稱"]], c.cam, func(x): app.set_cam(x))
@@ -177,23 +211,29 @@ func _tab_ctl() -> void:
 	var c: Dictionary = app.cfg
 	var g := _group()
 	_seg(g, "操作方式", [["stick", "虛擬搖桿"], ["buttons", "按鈕", "按住加舵、放開回中，油門按住增減。適合不習慣搖桿的人。"]], c.ctrl, func(x): c.ctrl = x; app.build_buttons(); app.set_throttle_stick(app.input.thr))
-	_seg(g, "搖桿配置", [[2, "Mode 2（美國手）", "左：油門／方向　　右：升降／副翼"], [1, "Mode 1（日本手）", "左：升降／方向　　右：油門／副翼"]], c.mode, func(x): c.mode = x; app._layout(); app.set_throttle_stick(app.input.thr); app.build_buttons())
+	_seg(g, "搖桿配置", [[2, "Mode 2 美國手" if ph else "Mode 2（美國手）", "左：油門／方向　　右：升降／副翼"], [1, "Mode 1 日本手" if ph else "Mode 1（日本手）", "左：升降／方向　　右：油門／副翼"]], c.mode, func(x): c.mode = x; app._layout(); app.set_throttle_stick(app.input.thr); app.build_buttons())
 	g = _group("手感")
 	var cur := ""
 	for f in FEEL: if int(c.rate) == f[1] and int(c.expo) == f[2]: cur = f[0]
 	_seg(g, "快速選擇", FEEL.map(func(f): return [f[0], f[0]]), cur, func(x):
 		for f in FEEL: if f[0] == x: c.rate = f[1]; c.expo = f[2])
-	var row := K.hbox(g, 14); var w0 := cw; cw -= 104.0
+	var row := K.hbox(g, 14); var w0 := cw; cw -= 0.0 if ph else 104.0
 	var sl := K.vbox(row, 0); sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_slider(sl, "舵量", 30, 130, 5, c.rate, func(x): return "%d%%" % x, func(x): c.rate = x; curve.queue_redraw())
-	_slider(sl, "Expo", 0, 80, 5, c.expo, func(x): return "%d%%" % x, func(x): c.expo = x; curve.queue_redraw())
+	_slider(sl, "舵量", 30, 130, 5, c.rate, func(x): return "%d%%" % x, func(x): c.rate = x; _redraw())
+	_slider(sl, "Expo", 0, 80, 5, c.expo, func(x): return "%d%%" % x, func(x): c.expo = x; _redraw())
 	cw = w0
-	curve = Control.new(); curve.custom_minimum_size = Vector2(90, 84); curve.size_flags_vertical = Control.SIZE_SHRINK_CENTER; curve.mouse_filter = Control.MOUSE_FILTER_IGNORE; row.add_child(curve)
-	curve.draw.connect(_draw_curve)
-	_note(g, "右邊的曲線是打舵量對應的實際舵量。Expo 越高，搖桿中間越柔和，打到底的舵量不變。")
+	if not ph: _add_curve(row)
+	_note(g, ("" if ph else "右邊的曲線是打舵量對應的實際舵量。") + "Expo 越高，搖桿中間越柔和，打到底的舵量不變。")
 	g = _group("畫面上的搖桿")
 	_slider(g, "大小", 70, 130, 5, c.stickSz, func(x): return "%d%%" % x, func(x): c.stickSz = x; app._layout_fly())
 	_slider(g, "不透明度", 20, 100, 10, c.stickA, func(x): return "%d%%" % x, func(x): c.stickA = x; app._layout_fly())
+
+func _redraw() -> void:
+	if curve: curve.queue_redraw()
+
+func _add_curve(row: Node) -> void:
+	curve = Control.new(); curve.custom_minimum_size = Vector2(90, 84); curve.size_flags_vertical = Control.SIZE_SHRINK_CENTER; curve.mouse_filter = Control.MOUSE_FILTER_IGNORE; row.add_child(curve)
+	curve.draw.connect(_draw_curve)
 
 func _draw_curve() -> void:
 	var s := curve.size; var p := PackedVector2Array(); var r: float = app.cfg.rate / 100.0
@@ -213,8 +253,8 @@ func _tab_as() -> void:
 	_slider(g, "輔助強度", 0, 100, 10, c.assistLvl, func(x): return "只提示" if x == 0 else "%d%%" % x, func(x): c.assistLvl = x)
 	_note(g, "越高，自動修正的力道越大。慢慢調低就能逐步自己接手。")
 	g = _group("要哪些輔助")
-	var gr := GridContainer.new(); gr.columns = 2; gr.add_theme_constant_override("h_separation", 26); gr.add_theme_constant_override("v_separation", 4); gr.mouse_filter = Control.MOUSE_FILTER_IGNORE; g.add_child(gr)
-	var w0 := cw; cw = (cw - 24 - 26) / 2 + 24
+	var gr := GridContainer.new(); gr.columns = 1 if ph else 2; gr.add_theme_constant_override("h_separation", 26); gr.add_theme_constant_override("v_separation", 4); gr.mouse_filter = Control.MOUSE_FILTER_IGNORE; g.add_child(gr)
+	var w0 := cw; cw = cw if ph else (cw - 24 - 26) / 2 + 24
 	for o in [["route", "航線轉彎", "練習五邊／8 字時，到轉彎點自動壓坡度並補升降舵"], ["stall", "失速保護", "速度太慢、拉太多時自動壓機頭"], ["coord", "協調轉彎", "自動配合方向舵，轉彎不側滑"], ["roll", "滑跑保持直線", "起飛滑跑自動對正跑道中心線"], ["reverse", "迎面左右反向", "飛機朝你飛來時，左右操作自動反過來"], ["marker", "方向標記", "在飛機旁顯示機頭方向與高度"]]:
 		var k: String = o[0]
 		_switch(gr, o[1], o[2], a[k], func(): a[k] = not a[k])
@@ -260,8 +300,8 @@ func _tab_pad() -> void:
 	g = _group("各通道（點軸名稱可以手動更換）")
 	for f in CH:
 		var mp: Array = c.map[f]
-		var r := K.hbox(g, 8); r.custom_minimum_size.y = 42
-		var n := K.lbl(r, CH[f], 15); n.custom_minimum_size.x = 72; n.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		var r := K.hbox(g, 8); r.custom_minimum_size.y = 52 if ph else 42
+		var n := K.lbl(r, CH[f], 16 if ph else 15); n.custom_minimum_size.x = 72; n.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		var pv := func(d: int) -> void:
 			var lo := -1 if f == "mode" else 0
 			mp[0] = wrapi(int(mp[0]) + d, lo, AXN.size()); app.save(); refresh()

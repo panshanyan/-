@@ -94,24 +94,31 @@ func build(a) -> void:
 func _build_ui() -> void:
 	var L := 22.0
 	var top := Control.new(); K.full(top); top.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(top)
-	var back := K.lbl(null, "‹ 返回", 15); back.modulate.a = 0.85; back.custom_minimum_size = Vector2(60, 40); back.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	top.add_child(back); K.place(back, Vector2(0, 0), Vector2(L, 8), Vector2(70, 40)); K.tap(back, func(): close(cb.get("onBack")))
+	var back := K.lbl(null, "‹ 返回", 17 if K.phone else 15); back.modulate.a = 0.85; back.custom_minimum_size = Vector2(60, 40); back.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	top.add_child(back); K.place(back, Vector2(0, 0), Vector2(L, 8), Vector2(70, 40)); ui.back = back; K.tap(back, func(): close(cb.get("onBack")))
 	var tip := K.lbl(top, "拖曳可以轉動飛機　地上每格 50 公分", 12); tip.modulate.a = 0.65
+	tip.visible = not K.phone
 	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; K.place(tip, Vector2(1, 0), Vector2(-L - 300, 18), Vector2(300, 20))
 	# 左側資訊
 	var info := K.vbox(top, 0); ui.info = info
 	ui.name = K.shadow(K.lbl(info, "", 30, true)); ui.name.add_theme_constant_override("line_spacing", -4)
+	if K.phone:          # 名稱移到「返回」旁邊，左欄才放得下規格
+		info.remove_child(ui.name); top.add_child(ui.name); ui.name.add_theme_font_size_override("font_size", 25)
 	var gap := Control.new(); gap.custom_minimum_size.y = 6; info.add_child(gap)
 	ui.desc = K.shadow(K.wrap(K.lbl(info, "", 14))); ui.desc.add_theme_constant_override("line_spacing", 5)
 	var gap2 := Control.new(); gap2.custom_minimum_size.y = 8; info.add_child(gap2)
 	ui.credit = K.wrap(K.lbl(info, "", 12)); ui.credit.modulate.a = 0.65
+	if K.phone:
+		info.remove_child(ui.credit); top.add_child(ui.credit); ui.credit.add_theme_font_size_override("font_size", 11); ui.credit.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; ui.credit.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM; K.shadow(ui.credit)
 	var gap3 := Control.new(); gap3.custom_minimum_size.y = 8; info.add_child(gap3)
-	ui.spec = GridContainer.new(); ui.spec.columns = 2; ui.spec.add_theme_constant_override("h_separation", 12); ui.spec.add_theme_constant_override("v_separation", 3)
+	ui.spec = GridContainer.new(); ui.spec.columns = 4 if K.phone else 2; ui.spec.add_theme_constant_override("h_separation", 12); ui.spec.add_theme_constant_override("v_separation", 3)
 	ui.spec.mouse_filter = Control.MOUSE_FILTER_IGNORE; info.add_child(ui.spec)
 	# 右側：能力條、塗裝、開始
 	var side := K.vbox(top, 0); ui.side = side
 	ui.bars = K.vbox(side, 9)
 	ui.paint = HFlowContainer.new(); ui.paint.add_theme_constant_override("h_separation", 6); ui.paint.add_theme_constant_override("v_separation", 6); ui.paint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if K.phone:
+		var g5 := Control.new(); g5.custom_minimum_size.y = 8; side.add_child(g5)
 	side.add_child(ui.paint)
 	var g4 := Control.new(); g4.custom_minimum_size.y = 12; side.add_child(g4); ui.g4 = g4
 	var go = K.go_btn(side, "開始飛行", func(): app.cfg.plane = cur; app.save(); close(cb.get("onGo")), 48, 18); ui.go = go[1]; ui.goc = go[0]
@@ -130,6 +137,14 @@ func _layout() -> void:
 	ui.desc.custom_minimum_size.x = iw; ui.credit.custom_minimum_size.x = iw
 	K.place(ui.info, Vector2(0, 0), Vector2(L, 52), Vector2(iw, 0))
 	K.place(ui.side, Vector2(1, 0), Vector2(-L - sw, 56), Vector2(sw, 0))
+	if K.phone:
+		var a: float = app.safe.x; var b: float = app.safe.y
+		L = 14.0 + a
+		K.place(ui.back, Vector2(0, 0), Vector2(L, 6), Vector2(76, 46))
+		K.place(ui.name, Vector2(0, 0), Vector2(L + 82, 10), Vector2(320, 38))
+		K.place(ui.info, Vector2(0, 0), Vector2(L, 54), Vector2(iw, 0))
+		K.place(ui.side, Vector2(1, 0), Vector2(-14 - b - sw, 14), Vector2(sw, 0))
+		ui.credit.custom_minimum_size = Vector2(W * 0.44, 0); K.place(ui.credit, Vector2(0.5, 0), Vector2(-W * 0.22, H - 144 - 34), Vector2(W * 0.44, 32))
 	K.place(ui.prev, Vector2(0, 0), Vector2(L + iw, H * 0.44 - 32), Vector2(48, 64))
 	K.place(ui.next, Vector2(1, 0), Vector2(-L - sw - 48, H * 0.44 - 32), Vector2(48, 64))
 	ui.cats_s.position = Vector2(0, H - 10 - 96 - 34); ui.cats_s.size = Vector2(W, 34)
@@ -187,13 +202,16 @@ func _ui() -> void:
 		K.shadow(K.lbl(ui.spec, row[1], 13, true))
 	var cmp := size.y < 420          # 手機橫放高度不夠：右欄縮緊，開始鈕才不會被縮圖列蓋住
 	ui.bars.add_theme_constant_override("separation", 4 if cmp else 9)
-	ui.g4.custom_minimum_size.y = 8 if cmp else 12; ui.goc.custom_minimum_size.y = 40 if cmp else 48
+	ui.g4.custom_minimum_size.y = 8 if cmp else 12; ui.goc.custom_minimum_size.y = (54 if K.phone else 40) if cmp else 48
 	var swz: float = min(34.0, (min(200.0, size.x * 0.23) - 24) / 5)
 	K.clear(ui.bars)
 	for b in [["好上手", p.easy], ["速度", p.vmax / 42.0 * 100], ["靈活", p.agile]]:
 		var v := K.vbox(ui.bars, 3 if cmp else 4)
-		K.shadow(K.lbl(v, b[0], 12 if cmp else 13))
-		var bar := Control.new(); bar.custom_minimum_size.y = 6; bar.mouse_filter = Control.MOUSE_FILTER_IGNORE; v.add_child(bar)
+		var bp: Node = v
+		if K.phone: bp = K.hbox(v, 8)          # 名稱與能力條同一行，不會壓到下面的色票
+		var bl := K.shadow(K.lbl(bp, b[0], 12 if cmp else 13))
+		var bar := Control.new(); bar.custom_minimum_size.y = 6; bar.mouse_filter = Control.MOUSE_FILTER_IGNORE; bp.add_child(bar)
+		if K.phone: bl.custom_minimum_size.x = 42; bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL; bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		var bg := Panel.new(); bg.add_theme_stylebox_override("panel", K.sbox(Color(1, 1, 1, 0.2), 3)); K.full(bg); bg.mouse_filter = Control.MOUSE_FILTER_IGNORE; bar.add_child(bg)
 		var fg := Panel.new(); fg.add_theme_stylebox_override("panel", K.sbox(Color("ff8a1f"), 3)); fg.mouse_filter = Control.MOUSE_FILTER_IGNORE; bar.add_child(fg)
 		fg.anchor_bottom = 1; fg.anchor_right = clamp(b[1] / 100.0, 0.0, 1.0)

@@ -3,6 +3,7 @@ class_name K
 
 static var font_b: Font
 static var font_r: Font
+static var phone := false            # 手機版：最小字級、按鈕高度與滑桿都放大
 static var taps: Array = []          # 可點的元件（觸控自己判斷，見 main.gd 的 _input）
 static var scrolls: Array = []       # 可拖曳捲動的容器
 
@@ -72,6 +73,7 @@ static func sbox(bg: Color, r := 10.0, border := Color(0, 0, 0, 0), bw := 0, pad
 
 static func lbl(parent: Node, text: String, size := 14, bold := false, col := WHITE) -> Label:
 	var l := Label.new(); l.text = text
+	if phone: size = maxi(size, 13)
 	l.add_theme_font_override("font", font_b if bold else font_r); l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", col); l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if parent: parent.add_child(l)
@@ -148,6 +150,7 @@ static func tap(c: Control, cb: Callable) -> Control:
 
 # 一般按鈕（.btn）
 static func btn(parent: Node, text: String, cb: Callable, size := 14, h := 40.0) -> Button:
+	if phone: size = maxi(size, 15); h = maxf(h, 44.0)
 	var b := Button.new(); b.text = text; b.focus_mode = Control.FOCUS_NONE; b.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	b.add_theme_font_override("font", font_b); b.add_theme_font_size_override("font_size", size)
 	for n in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_hover_pressed_color"]: b.add_theme_color_override(n, WHITE)
@@ -182,6 +185,7 @@ static func slider(parent: Node, name: String, mn: float, mx: float, step: float
 	var fill := sbox(ORANGE, 3, Color(0, 0, 0, 0), 0, Vector4(2, 0, 2, 0))
 	s.add_theme_stylebox_override("slider", tr); s.add_theme_stylebox_override("grabber_area", fill); s.add_theme_stylebox_override("grabber_area_highlight", fill)
 	s.add_theme_icon_override("grabber", _knob()); s.add_theme_icon_override("grabber_highlight", _knob())
+	if phone: s.custom_minimum_size.y = 46          # 整條高度都能按
 	row.add_child(s)
 	var o := lbl(row, fmt.call(val), 14); o.custom_minimum_size.x = 44; o.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; o.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	s.value_changed.connect(func(v): o.text = fmt.call(v); cb.call(v))
@@ -189,14 +193,16 @@ static func slider(parent: Node, name: String, mn: float, mx: float, step: float
 	s.tree_exited.connect(func(): taps.erase(s))
 	return s
 
+static func knob_w() -> float: return 28.0 if phone else 18.0
 static var _knob_tex: Texture2D
 static func _knob() -> Texture2D:
 	if _knob_tex: return _knob_tex
-	var im := Image.create(18, 18, false, Image.FORMAT_RGBA8)
-	for y in 18:
-		for x in 18:
-			var d := Vector2(x - 8.5, y - 8.5).length()
-			im.set_pixel(x, y, Color(1, 1, 1, clamp(8.5 - d, 0.0, 1.0)) if d > 6 else Color(ORANGE, clamp(8.5 - d, 0.0, 1.0)))
+	var n := int(knob_w()); var c := n / 2.0 - 0.5
+	var im := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	for y in n:
+		for x in n:
+			var d := Vector2(x - c, y - c).length()
+			im.set_pixel(x, y, Color(1, 1, 1, clamp(c - d, 0.0, 1.0)) if d > c * 0.7 else Color(ORANGE, clamp(c - d, 0.0, 1.0)))
 	_knob_tex = ImageTexture.create_from_image(im)
 	return _knob_tex
 

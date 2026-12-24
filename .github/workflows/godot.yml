@@ -90,6 +90,8 @@ jobs:
           ! grep -q "SCRIPT ERROR" run.log
           RCGD_SET=1 RCGD_SHOT=- timeout 400 $GD --headless --fixed-fps 60 --path . 2>&1 | tee set.log || true
           grep -q "SETTEST END" set.log && ! grep -q "^NG\|SCRIPT ERROR" set.log
+          RCGD_PHONE=1 RCGD_INSET=34 RCGD_SET=1 RCGD_SHOT=- timeout 400 $GD --headless --fixed-fps 60 --path . 2>&1 | tee set.log || true
+          grep -q "SETTEST END" set.log && ! grep -q "^NG\|SCRIPT ERROR" set.log
       - name: Export Android and Windows
         env:
           GODOT_ANDROID_KEYSTORE_RELEASE_PATH: ${{ github.workspace }}/keystore/rcsim.jks
