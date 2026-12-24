@@ -96,6 +96,7 @@ func _build_glb(hi: bool) -> void:
 				if sm2 is BaseMaterial3D: sm2.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 			if ex.has("lift"): mi.position.y *= 3.0          # 貼地鋪面：比網頁版多墊高一點，避免閃爍
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if hi else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_add_solids(root, biggest)
 	# 地形：用頂點色染色，往下沉一點讓鋪面不閃
 	if biggest:
 		biggest.position.y -= 0.04
@@ -163,6 +164,46 @@ func hit(p: Vector3) -> String:
 			if Vector2(p.x - o.x, p.z - o.z).length() < o.r: return o.name
 		elif absf(p.x - o.x) < o.hx and absf(p.z - o.z) < o.hz: return o.name
 	return ""
+
+# 整架飛機（機翼一條線、機身一條線）有沒有碰到樹或建物；move＝這一格飛了多遠，避免高速時穿過細桿
+var solids: Array = []         # 一般場地的建物、桿子：{inv, box, c, r, name}
+var _near: Array = []
+var _near_p := Vector3(1e9, 0, 0)
+func hit_plane(c: Vector3, q: Quaternion, hard: Array, move: float) -> String:
+	if c.distance_squared_to(_near_p) > 9.0:
+		_near_p = c; _near = solids.filter(func(s): return c.distance_to(s.c) < s.r + 7.0)
+	var a := Vector3.ZERO; var b := Vector3.ZERO; var n := Vector3.ZERO; var t := Vector3.ZERO
+	for h in hard:
+		if h.x > a.x: a = Vector3(h.x, h.y, h.z)
+		if h.x < b.x: b = Vector3(h.x, h.y, h.z)
+		if h.z < n.z: n = Vector3(h.x, h.y, h.z)
+		if h.z > t.z: t = Vector3(h.x, h.y, h.z)
+	a = c + q * a; b = c + q * b; n = c + q * n; t = c + q * t
+	for p in [c, a, b, n, t]:
+		var s := hit(p)
+		if s != "": return s
+	var g := clampf(move * 0.5, 0.02, 0.25)
+	for s in _near:
+		var bx: AABB = s.box.grow(g)
+		if bx.intersects_segment(s.inv * a, s.inv * b) or bx.intersects_segment(s.inv * n, s.inv * t): return s.name
+	return ""
+
+func _add_solids(root: Node3D, terrain: Node) -> void:
+	var stack: Array = [root]
+	while stack.size():
+		var n: Node = stack.pop_back()
+		if n == sock: continue                              # 風向袋會轉，只算桿子
+		stack.append_array(n.get_children())
+		if not n is MeshInstance3D or n == terrain or n.is_queued_for_deletion() or n.mesh == null: continue
+		var ex: Dictionary = n.get_meta("extras") if n.has_meta("extras") else {}
+		if ex.has("lift") or ex.has("mm"): continue
+		var tf := Transform3D.IDENTITY; var k: Node = n
+		while k is Node3D and k != self: tf = k.transform * tf; k = k.get_parent()
+		var box: AABB = n.get_aabb(); var wb := tf * box
+		if wb.end.y < 0.9 or wb.size.x > 100.0: continue    # 角錐、矮樁、水面不算
+		var nm := "桿子" if maxf(wb.size.x, wb.size.z) < 0.5 and wb.size.y > 1.5 else ("建築物" if wb.size.y > 1.9 or wb.size.x > 6.0 else "障礙物")
+		if wb.size.y < 0.1: nm = "圍欄"
+		solids.append({"inv": tf.affine_inverse(), "box": box, "c": wb.get_center(), "r": wb.size.length() * 0.5, "name": nm})
 
 func _multimesh(mi: MeshInstance3D, ex: Dictionary) -> void:
 	var mats: Array = ex.mm

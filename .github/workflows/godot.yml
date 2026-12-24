@@ -88,6 +88,8 @@ jobs:
           timeout 600 $GD --headless --fixed-fps 120 --path . -s tests/jsb_ground.gd > g.log 2>&1 || { tail -40 g.log; exit 1; }; grep -q "RESULT bad=0" g.log
           timeout 120 $GD --headless --path . --quit-after 600 2>&1 | tee run.log || true
           ! grep -q "SCRIPT ERROR" run.log
+          RCGD_SET=1 RCGD_SHOT=- timeout 400 $GD --headless --fixed-fps 60 --path . 2>&1 | tee set.log || true
+          grep -q "SETTEST END" set.log && ! grep -q "^NG\|SCRIPT ERROR" set.log
       - name: Export Android and Windows
         env:
           GODOT_ANDROID_KEYSTORE_RELEASE_PATH: ${{ github.workspace }}/keystore/rcsim.jks

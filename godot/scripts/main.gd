@@ -4,7 +4,6 @@ extends Node
 const CAMS := ["第三人稱", "地面目視", "第一人稱"]
 const PIPS := ["關", "第三人稱", "第一人稱"]
 const FN := {"thr": "油門", "ele": "升降舵", "ail": "副翼", "rud": "方向舵"}
-const AXN := ["X", "Y", "Z", "RX", "RY", "RZ", "軸7", "軸8", "軸9", "軸10", "軸11", "軸12"]
 const STEP := 1.0 / 120.0
 const L_WORLD := 1
 const L_PLANE := 2
@@ -12,6 +11,7 @@ const L_GUIDE := 4
 
 var DEF := {"ctrl": "stick", "assistLvl": 70, "assist": true, "as": {"route": true, "stall": true, "coord": true, "roll": true, "reverse": false, "marker": true},
 	"site": "zhutian", "paint": "yellow", "plane": "trainer", "mode": 2, "rate": 80, "expo": 30, "wind": 2, "gust": 30, "qual": 1, "vol": 50, "cam": 1, "pip": 1,
+	"wdir": 0, "fps": 0, "showFps": false, "stickSz": 100, "stickA": 100,
 	"pad": false, "map": {"ail": [0, false], "ele": [1, true], "thr": [2, true], "rud": [3, false], "mode": [-1, false]}, "fmode": "stab", "done": {}, "practice": {}, "tune": {}, "sport3d": false}
 var cfg := {}
 var planes: Array = []
@@ -123,16 +123,22 @@ func paint_hex() -> String:
 	return paints[0].c
 
 func _apply_quality() -> void:
-	var hi: bool = cfg.qual > 0
-	get_viewport().msaa_3d = Viewport.MSAA_4X if hi else Viewport.MSAA_DISABLED
-	get_viewport().scaling_3d_scale = 1.0 if hi else 0.8
-	get_viewport().mesh_lod_threshold = 0.5 if hi else 2.0              # 高畫質：遠一點才換簡化模型
-	get_viewport().anisotropic_filtering_level = Viewport.ANISOTROPY_16X if hi else Viewport.ANISOTROPY_4X
-	RenderingServer.directional_shadow_atlas_set_size(4096 if hi else 2048, true)
+	# qual：0 省電、2 平衡、1 高
+	var hi: bool = cfg.qual > 0; var mid: bool = int(cfg.qual) == 2
+	get_viewport().msaa_3d = Viewport.MSAA_DISABLED if not hi else (Viewport.MSAA_2X if mid else Viewport.MSAA_4X)
+	get_viewport().scaling_3d_scale = 0.8 if not hi else (0.85 if mid else 1.0)
+	get_viewport().mesh_lod_threshold = 2.0 if not hi else (1.0 if mid else 0.5)              # 高畫質：遠一點才換簡化模型
+	get_viewport().anisotropic_filtering_level = Viewport.ANISOTROPY_4X if not hi else (Viewport.ANISOTROPY_8X if mid else Viewport.ANISOTROPY_16X)
+	RenderingServer.directional_shadow_atlas_set_size(2048 if not hi or mid else 4096, true)
 	world.sun.shadow_enabled = hi
+	Engine.max_fps = int(cfg.fps)
 	if pip_vp:
-		pip_vp.mesh_lod_threshold = 1.0 if hi else 2.0
-		pip_vp.msaa_3d = Viewport.MSAA_4X if hi else Viewport.MSAA_2X
+		pip_vp.mesh_lod_threshold = 1.0 if hi and not mid else 2.0
+		pip_vp.msaa_3d = Viewport.MSAA_4X if hi and not mid else Viewport.MSAA_2X
+
+# 設定整批改變（還原預設值）後，全部重新套用
+func apply_settings() -> void:
+	_apply_quality(); apply_wind(); _layout(); build_buttons(); set_throttle_stick(input.thr); update_assist_btn(); update_mode_btn()
 
 # ================= 飛機 =================
 func load_plane(key: String) -> void:
@@ -170,7 +176,8 @@ func apply_tune() -> void:
 	for i in fm.eng_om.size(): fm.eng_om[i] = o.eng_om[i]
 
 func apply_wind() -> void:
-	var a := PI / 2          # 風從北方吹來（往 +Z），沿跑道逆風起降
+	# 0 逆風（從北方吹來、往 +Z）、1 左側風、2 右側風、3 順風；教學與考照固定逆風
+	var a: float = [PI / 2, 0.0, PI, -PI / 2][clampi(int(cfg.wdir), 0, 3) if game.mode in [null, "free"] else 0]
 	fm.wind = Vector3(cos(a) * cfg.wind, 0, sin(a) * cfg.wind)
 	fm.gust = cfg.gust / 100.0
 
@@ -383,8 +390,8 @@ func _physics_process(dt: float) -> void:
 	if hangar.is_open or paused or game.mode == null: return
 	if not fm.crashed: last_vel = fm.vel; ground.follow(fm.pos)
 	fm.step(dt, input)
-	if not fm.crashed and (not fm.on_ground or world.obst.size() > 0):
-		var hn := world.hit(fm.pos)
+	if not fm.crashed:
+		var hn := world.hit_plane(fm.cgp, fm.q, fm.hard, fm.vel.length() * dt)
 		if hn != "": fm.crash("撞到%s了" % hn)
 	if fm.pos.length_squared() > 2900 * 2900 and not fm.crashed: fm.crash("飛出邊界")
 	if ((game.mode == "tut" and game.lesson.get("groundOnly", false)) or (game.mode == "exam" and examiner.ground_only())) and not fm.crashed:
@@ -404,7 +411,7 @@ func _physics_process(dt: float) -> void:
 			explode(); Input.vibrate_handheld(120)
 			if game.mode == "tut": toast("💥 墜機", ev.text, 2); crash_timer = 1.8
 			elif game.mode == "exam": toast("💥 墜機", ev.text, 2); crash_timer = 0.0
-			else: toast("💥 墜機", ev.text + "　·　點「重置」再飛一次", 3.5); crash_timer = 4.0
+			else: toast("💥 墜機", "%s　·　離你 %d m、撞擊時 %d km/h" % [ev.text, roundi(Vector2(fm.pos.x - World.PILOT.x, fm.pos.z - World.PILOT.z).length()), roundi(last_vel.length() * 3.6)], 3.8); crash_timer = 4.0
 		else: toast(("🛬 " + ev.text) if ev.text == "完美降落！" else ev.text, "接地速度 %d km/h" % roundi(ev.score * 3.6), 2.5)
 	if fm.crashed and crash_timer > 0:
 		crash_timer -= dt
@@ -415,8 +422,9 @@ func _physics_process(dt: float) -> void:
 
 func _process(dt: float) -> void:
 	now_t += dt
-	menu_tick()
+	menu_tick(dt)
 	upd_tick(dt)
+	_fling_tick(dt)
 	if hangar.is_open: return
 	if paused or game.mode == null:
 		synth.g = 0.0
@@ -775,6 +783,7 @@ func _build_fly() -> void:
 	ui.bReset = K.btn(bt, "重置", _on_reset)
 	ui.bTune = K.btn(bt, "微調", open_tune); ui.bTune.visible = false
 	ui.bMenu = K.btn(bt, "☰", open_menu)
+	ui.fps = K.shadow(K.lbl(fly, "", 12, true, Color("9be7b8")), 1.0); ui.fps.visible = false
 	# 失速、提示
 	ui.warn = K.shadow(K.lbl(fly, "失速！", 20, true, Color("ff5252")), 1.0); ui.warn.modulate.a = 0.0; ui.warn.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var tst := K.vbox(fly, 6); ui.toast = tst; tst.modulate.a = 0.0
@@ -822,28 +831,34 @@ func _layout() -> void:
 	ui.tutT.custom_minimum_size.x = tw - 28; ui.tutH.custom_minimum_size.x = tw - 28
 	ui.tut.position = Vector2((W - tw) / 2, 62); ui.tut.size = Vector2(tw, 0); ui.tut.custom_minimum_size.x = tw
 	K.place(ui.mini, Vector2(1, 0), Vector2(-10 - 190, 58), Vector2(190, 104))
+	K.place(ui.fps, Vector2(0, 0), Vector2(14, 80), Vector2(80, 18))
+	_layout_fly()
+	layout_pip()
+	_layout_screens()
+
+func _layout_fly() -> void:
+	var W := root.size.x; var H := root.size.y
 	# 搖桿
-	var sz: float = clamp(min(H * 0.38, W * 0.22), 110.0, 190.0)
+	var k0: float = cfg.stickSz / 100.0; var op: float = cfg.stickA / 100.0
+	var sz: float = clamp(min(H * 0.38, W * 0.22), 110.0, 190.0) * k0
 	for k in ["L", "R"]:
 		var b: Control = sticks[k].el; sticks[k].size = sz
-		b.size = Vector2(sz, sz)
+		b.size = Vector2(sz, sz); b.modulate.a = op * (0.65 if desktop else 1.0)
 		b.position = Vector2(max(26.0, W * 0.06) if k == "L" else W - max(26.0, W * 0.06) - sz, H - max(22.0, H * 0.07) - sz)
 		sticks[k].lbl.position = Vector2(0, sz + 3); sticks[k].lbl.size = Vector2(sz, 16)
 	var lb := ["油門 / 方向", "升降 / 副翼"] if int(cfg.mode) == 2 else ["升降 / 方向", "油門 / 副翼"]
 	sticks.L.lbl.text = lb[0]; sticks.R.lbl.text = lb[1]
 	# 按鈕式
-	var c: float = min(74.0, H * 0.16)
+	var c: float = min(74.0, H * 0.16) * k0
 	for side in ["L", "R"]:
 		var pad: Control = ui["pad" + side]
 		var w := c * 3 + 12
-		pad.size = Vector2(w, w)
+		pad.size = Vector2(w, w); pad.modulate.a = op
 		pad.position = Vector2(max(22.0, W * 0.04) if side == "L" else W - max(22.0, W * 0.04) - w, H - max(14.0, H * 0.04) - w)
 		var at := {"up": Vector2(1, 0), "left": Vector2(0, 1), "right": Vector2(2, 1), "down": Vector2(1, 2)}
 		for d in at:
 			var b: Control = pad.get_meta(d); b.position = at[d] * (c + 6); b.size = Vector2(c, c); b.custom_minimum_size = Vector2(c, c)
 		var tv: Label = pad.get_meta("thrv"); tv.position = Vector2(c + 6, c + 6); tv.size = Vector2(c, c)
-	layout_pip()
-	_layout_screens()
 
 # ---------- 搖桿畫面 ----------
 func _draw_base(b: Control, k: String) -> void:
@@ -851,7 +866,6 @@ func _draw_base(b: Control, k: String) -> void:
 	var hl: bool = sticks[k].get("hl", []).size() > 0
 	var sb := K.sbox(Color(0.04, 0.063, 0.094, 0.25), 24, Color("ffd54f") if hl else Color(1, 1, 1, 0.35), 2)
 	if hl: sb.shadow_color = Color(1, 0.835, 0.31, 0.55); sb.shadow_size = 11
-	if desktop: b.modulate.a = 0.65
 	b.draw_style_box(sb, Rect2(0, 0, s, s))
 	b.draw_line(Vector2(s / 2, 8), Vector2(s / 2, s - 8), Color(1, 1, 1, 0.2), 1)
 	b.draw_line(Vector2(8, s / 2), Vector2(s - 8, s / 2), Color(1, 1, 1, 0.2), 1)
@@ -968,6 +982,8 @@ func update_hud(dt: float) -> void:
 		ui.tSpd.text = str(roundi(fm.airspeed * 3.6))
 		ui.tAlt.text = str(roundi(max(0.0, fm.pos.y - Terrain.height(fm.pos.x, fm.pos.z) - fm.gear_h)))
 		ui.tThr.text = str(roundi(input.thr * 100))
+		ui.fps.visible = cfg.showFps
+		if cfg.showFps: ui.fps.text = "%d fps" % Engine.get_frames_per_second()
 		ui.tDst.text = str(roundi(Vector2(fm.pos.x - World.PILOT.x, fm.pos.z - World.PILOT.z).length()))
 	var wt := 1.0 if fm.stalled and not fm.on_ground and not fm.crashed else 0.0
 	ui.warn.modulate.a = move_toward(ui.warn.modulate.a, wt, dt / 0.2)
@@ -1048,7 +1064,7 @@ func _build_screens() -> void:
 	ui.mode_cards = [mf, mt, me]
 	var gap2 := Control.new(); gap2.custom_minimum_size.y = 16; hc[1].add_child(gap2)
 	var bar := K.hbox(hc[1], 0)
-	K.btn(bar, "⚙ 設定", func(): show_screen(""); build_menu(); ui.menu.visible = true; ui.bGo_l.text = "完成"; ui.bHome.visible = false)
+	K.btn(bar, "⚙ 設定", func(): show_screen(""); build_menu(); ui.menu.visible = true)
 	var sp := Control.new(); sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sp.mouse_filter = Control.MOUSE_FILTER_IGNORE; bar.add_child(sp)
 	var bv := int(Updater._json("res://data/build.json").get("v", 0))
 	var ver := K.lbl(bar, "by ynfly_fpv　" + ("版本 v%d" % bv if bv else ""), 12); ver.modulate.a = 0.65; ver.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -1087,7 +1103,8 @@ func _layout_screens() -> void:
 	ui.lessons.columns = cols; ui.practiceList.columns = cols
 	for g in [ui.lessons, ui.practiceList]:
 		for c in g.get_children(): c.custom_minimum_size.x = (cw - 10 * (cols - 1)) / cols
-	if ui.has("menu_v"): ui.menu_v.custom_minimum_size.x = min(760.0, W - 40)
+	if ui.has("menu") and ui.menu.visible: ui.menu.refresh()
+	if ui.has("tune") and ui.tune.visible: build_tune()
 	if ui.has("dlgBox"): _fit_dlg()
 
 func show_screen(id: String) -> void:
@@ -1243,7 +1260,7 @@ func _need_std_site() -> void:
 func start_lesson(L: Dictionary) -> void:
 	_need_std_site()
 	game.mode = "tut"; game.lesson = L; game.single = null
-	exam_plane()
+	exam_plane(); apply_wind()
 	var s: Dictionary = L.setup
 	reset_plane(s.get("air", false), s)
 	ui.bAir.visible = false; ui.bTune.visible = false; ui.bReset.visible = true; ui.bReset.text = "重來"
@@ -1318,7 +1335,7 @@ func open_practice(i: int) -> void:
 func start_exam(single = null) -> void:
 	_need_std_site()
 	game.mode = "exam"; game.lesson = null; game.single = single
-	exam_plane()
+	exam_plane(); apply_wind()
 	reset_plane(false, {"z": ITEMS[0].setup.z})
 	layout_pip()
 	pause(); show_screen("")
@@ -1439,132 +1456,10 @@ func _dashed(c: Control, pts: PackedVector2Array, col: Color) -> void:
 
 # ================= 設定選單 =================
 func _build_menu() -> void:
-	var m := ColorRect.new(); m.color = Color(0.024, 0.04, 0.063, 0.82); K.full(m); m.mouse_filter = Control.MOUSE_FILTER_IGNORE; m.visible = false; root.add_child(m); ui.menu = m
-	var sc := K.scroll(m); K.full(sc); ui.menuScroll = sc
-	var mg := K.margin(sc, 16, 0, 20, 0); mg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var cc := CenterContainer.new(); cc.mouse_filter = Control.MOUSE_FILTER_IGNORE; cc.size_flags_horizontal = Control.SIZE_EXPAND_FILL; mg.add_child(cc)
-	ui.menu_v = K.vbox(cc, 0)
-
-func _opt(parent: Node, title: String, desc: String, sel: bool, cb: Callable, minw := 120.0) -> Control:
-	var cd := K.card(parent, K.sbox(Color(1, 0.48, 0.1, 0.15) if sel else Color(1, 1, 1, 0.07), 12, K.ORANGE if sel else Color(0, 0, 0, 0), 2, Vector4(10, 10, 10, 10)))
-	cd[0].size_flags_horizontal = Control.SIZE_EXPAND_FILL; cd[0].custom_minimum_size.x = minw
-	var v := K.vbox(cd[1], 2)
-	K.lbl(v, title, 16, true)
-	var d := K.wrap(K.lbl(v, desc, 12)); d.modulate.a = 0.7
-	d.set_meta("wrapw", true)
-	K.tap(cd[0], cb)
-	return cd[0]
-
-func _opts(parent: Node, list: Array, key: String, cb: Callable, minw := 120.0) -> GridContainer:
-	var g := GridContainer.new(); g.add_theme_constant_override("h_separation", 8); g.add_theme_constant_override("v_separation", 8); g.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	parent.add_child(g)
-	var cw: float = ui.menu_v.custom_minimum_size.x
-	var cols: int = min(list.size(), int(max(1.0, floor((cw + 8) / (minw + 8)))))
-	g.columns = cols
-	var w := (cw - 8 * (cols - 1)) / cols
-	for o in list:
-		var v = o[0]
-		var c := _opt(g, o[1], o[2], str(cfg[key]) == str(v), func(): cfg[key] = v; save(); cb.call(); build_menu())
-		c.custom_minimum_size.x = w
-		c.get_child(0).get_child(0).get_child(1).custom_minimum_size.x = w - 24
-	var gap := Control.new(); gap.custom_minimum_size.y = 6; parent.add_child(gap)
-	return g
+	ui.menu = SettingsPage.new(); root.add_child(ui.menu); ui.menu.build(self)
 
 func build_menu() -> void:
-	var v: VBoxContainer = ui.menu_v
-	K.clear(v)
-	var cw: float = min(760.0, root.size.x - 40)
-	v.custom_minimum_size.x = cw
-	_h1(v, "⚙ 設定")
-	_h3(v, "選擇飛機")
-	var pb := K.card(v, K.sbox(Color(1, 1, 1, 0.07), 14, K.ORANGE, 2, Vector4(8, 12, 8, 12)))
-	var ph := K.hbox(pb[1], 14)
-	var tr := TextureRect.new(); tr.texture = hangar._thumb(cfg.plane); tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	tr.custom_minimum_size = Vector2(150, 75); tr.mouse_filter = Control.MOUSE_FILTER_IGNORE; ph.add_child(tr)
-	var pv := K.vbox(ph, 2); pv.alignment = BoxContainer.ALIGNMENT_CENTER; pv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	K.lbl(pv, info(cfg.plane).name, 18, true)
-	var pd := K.wrap(K.lbl(pv, "教學與考照固定使用練習機，這裡的選擇用於自由模式" if game.mode in ["tut", "exam"] else "點這裡進機庫換飛機、換塗裝", 13)); pd.modulate.a = 0.75
-	pd.custom_minimum_size.x = cw - 200
-	K.tap(pb[0], func(): open_hangar("menu"))
-	if JsbModel.available() and not game.mode in ["tut", "exam"]:
-		var tb := K.btn(v, "飛行參數微調" + ("（已調整 %d 項）" % tune_of(cfg.plane).size() if tune_of(cfg.plane).size() else "（預設值）"), open_tune); tb.custom_minimum_size.y = 44
-	_h3(v, "飛行場地")
-	_opts(v, [["zhutian", "竹田飛行場", "依空拍圖概略重建：水泥跑道、直升機坪、停車場、河道"], ["std", "標準練習場", "柏油跑道、機棚、池塘"],
-		["tower", "水塔賽道（3DGS 測試）", "大鵬灣空拍掃描的真實場景，自由模式專用；教學與考照會自動換回竹田"]], "site", change_site)
-	_h3(v, "輔助模式")
-	K.slider(v, "輔助強度", 0, 100, 10, cfg.assistLvl, func(x): return "0%（只提示）" if x == 0 else "%d%%" % x, func(x): cfg.assistLvl = x; save())
-	_mini(v, "強度越高，轉彎點自動壓副翼、補升降舵、失速保護、協調轉彎、滑跑修正的力道越大；調低可以逐步自己接手。").custom_minimum_size.x = cw
-	var gap := Control.new(); gap.custom_minimum_size.y = 6; v.add_child(gap)
-	var AS := [["assist", "輔助模式總開關", "關閉時以下全部停用；正式測驗一律不提供"], ["route", "航線轉彎輔助", "練習五邊／8 字時，到轉彎點自動壓副翼轉彎並補升降舵；你打搖桿時以你為主"], ["stall", "失速保護", "速度太慢、拉太多時自動壓機頭"], ["coord", "自動協調轉彎", "自動配合方向舵，轉彎不側滑"], ["roll", "滑跑保持直線", "起飛滑跑自動對正跑道中心線"], ["reverse", "迎面左右反向", "飛機朝你飛來時，左右操作自動反過來（符合畫面方向）"], ["marker", "飛機方向標記", "主畫面在飛機旁顯示機頭方向與高度"]]
-	var g := GridContainer.new(); g.add_theme_constant_override("h_separation", 8); g.add_theme_constant_override("v_separation", 8); g.mouse_filter = Control.MOUSE_FILTER_IGNORE; v.add_child(g)
-	var cols := int(max(1.0, floor((cw + 8) / 158.0))); g.columns = cols
-	var w := (cw - 8 * (cols - 1)) / cols
-	for a in AS:
-		var k: String = a[0]
-		var on: bool = cfg.assist if k == "assist" else cfg.as[k]
-		var c := _opt(g, ("☑ " if on else "☐ ") + a[1], a[2], on, func():
-			if k == "assist": cfg.assist = not cfg.assist
-			else: cfg.as[k] = not cfg.as[k]
-			save(); build_menu(); update_assist_btn(), 150)
-		c.custom_minimum_size.x = w; c.get_child(0).get_child(0).get_child(1).custom_minimum_size.x = w - 24
-	_h3(v, "飛行模式")
-	_opts(v, [["stab", "水平自穩模式", "放開副翼／升降會自動改平，坡度限 50°、俯仰限 30°（類似教練機的自穩）"], ["manual", "全手動模式", "搖桿直接控制舵面角度，不會自動改平，考照建議用這個練"]], "fmode", func(): pass)
-	_h3(v, "操作視角")
-	_opts(v, [[1, "地面目視", "站在跑道邊看飛機，最像真實飛 RC"], [0, "第三人稱", "鏡頭跟在飛機後方"], [2, "第一人稱", "從機頭看出去（FPV）"]], "cam", func(): cfg.cam = int(cfg.cam); set_cam(int(cfg.cam)))
-	var pr := K.vbox(v, 0); pr.modulate.a = 1.0 if int(cfg.cam) == 1 else 0.45
-	_h3(pr, "地面目視模式：正下方小視窗")
-	_opts(pr, [[1, "第三人稱", "水平朝操作者前方、角度固定，飛機占滿小窗"], [2, "第一人稱", "小窗顯示機頭畫面"], [0, "關閉", "只看地面視角"]], "pip", func(): cfg.pip = int(cfg.pip); set_cam(int(cfg.cam)))
-	_h3(v, "操控")
-	_opts(v, [["stick", "模擬搖桿", "左右兩支虛擬搖桿，最接近真實遙控器"], ["buttons", "按鈕式", "上下左右按鈕，按住加舵、放開回中，油門按住增減；適合不習慣搖桿的人"]], "ctrl", func(): build_buttons(); set_throttle_stick(input.thr))
-	_opts(v, [[2, "Mode 2（美國手）", "左：油門／方向　右：升降／副翼"], [1, "Mode 1（日本手）", "左：升降／方向　右：油門／副翼"]], "mode", func(): cfg.mode = int(cfg.mode); _layout(); set_throttle_stick(input.thr); build_buttons())
-	K.slider(v, "舵量", 30, 130, 5, cfg.rate, func(x): return "%d%%" % x, func(x): cfg.rate = x; save())
-	K.slider(v, "Expo 指數", 0, 80, 5, cfg.expo, func(x): return "%d%%" % x, func(x): cfg.expo = x; save())
-	K.slider(v, "風速", 0, 10, 1, cfg.wind, func(x): return "%d m/s" % x, func(x): cfg.wind = x; save(); apply_wind())
-	K.slider(v, "陣風", 0, 100, 10, cfg.gust, func(x): return "%d%%" % x, func(x): cfg.gust = x; save(); apply_wind())
-	K.slider(v, "畫質", 0, 1, 1, cfg.qual, func(x): return "高" if x else "省電", func(x): cfg.qual = x; save(); _apply_quality())
-	K.slider(v, "引擎聲音", 0, 100, 10, cfg.vol, func(x): return "%d%%" % x, func(x): cfg.vol = x; save())
-	if desktop:
-		_h3(v, "鍵盤操作")
-		var kb := HFlowContainer.new(); kb.add_theme_constant_override("h_separation", 18); kb.add_theme_constant_override("v_separation", 8); kb.mouse_filter = Control.MOUSE_FILTER_IGNORE; v.add_child(kb)
-		for it in [[["W", "S"], "油門"], [["A", "D"], "方向舵"], [["←", "→"], "副翼"], [["↑", "↓"], "升降舵（↓ 抬頭）"], [["F"], "空中開始"], [["R"], "重置"], [["C"], "換視角"], [["V"], "換小窗"], [["M"], "自穩／手動"], [["Esc"], "選單"], [["F11"], "全螢幕"]]:
-			var h := K.hbox(kb, 4)
-			for kk in it[0]:
-				var kc := K.card(h, K.sbox(Color(1, 1, 1, 0.14), 6, Color(1, 1, 1, 0.25), 1, Vector4(2, 7, 2, 7)))
-				var kl := K.lbl(kc[1], kk, 13, true); kl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; kc[0].custom_minimum_size.x = 26
-			K.lbl(h, it[1], 14).vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_h3(v, "USB 遙控器／手把")
-	_mini(v, ("把遙控器用 USB 線接上電腦" if desktop else "把遙控器用 USB OTG 接上手機") + "並選「搖桿 (Joystick)」模式。按「偵測」後撥動對應的搖桿即可自動對應。「自穩開關」可指定遙控器上的一個開關切換飛行模式（正值＝自穩）。").custom_minimum_size.x = cw
-	ui.mapBars = {}
-	var names := {"ail": "副翼", "ele": "升降", "thr": "油門", "rud": "方向", "mode": "自穩開關"}
-	for f in ["ail", "ele", "thr", "rud", "mode"]:
-		var row := K.hbox(v, 8); row.custom_minimum_size.y = 34
-		var n := K.lbl(row, names[f], 13); n.custom_minimum_size.x = 70; n.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		var mp: Array = cfg.map[f]
-		var sel := K.btn(row, ("不使用" if int(mp[0]) < 0 else AXN[int(mp[0])]) + " ▾", func(): pass, 13, 30)
-		sel.custom_minimum_size.x = 76
-		sel.set_meta("tap", func():
-			var i: int = int(cfg.map[f][0]) + 1
-			if i >= AXN.size(): i = -1 if f == "mode" else 0
-			cfg.map[f][0] = i; save(); sel.text = ("不使用" if i < 0 else AXN[i]) + " ▾")
-		var ck := K.lbl(row, ("☑" if mp[1] else "☐") + " 反向", 13); ck.custom_minimum_size.x = 60; ck.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		K.tap(ck, func(): cfg.map[f][1] = not cfg.map[f][1]; save(); ck.text = ("☑" if cfg.map[f][1] else "☐") + " 反向")
-		var bar := Control.new(); bar.custom_minimum_size = Vector2(80, 8); bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL; bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER; bar.mouse_filter = Control.MOUSE_FILTER_IGNORE; row.add_child(bar)
-		var bb := Panel.new(); bb.add_theme_stylebox_override("panel", K.sbox(Color("222233"), 4)); K.full(bb); bb.mouse_filter = Control.MOUSE_FILTER_IGNORE; bar.add_child(bb)
-		var bf := Panel.new(); bf.add_theme_stylebox_override("panel", K.sbox(K.ORANGE, 4)); bf.anchor_bottom = 1; bf.anchor_right = 0.5; bf.mouse_filter = Control.MOUSE_FILTER_IGNORE; bar.add_child(bf)
-		ui.mapBars[f] = bf
-		var det := K.btn(row, "偵測", func(): pass, 13, 32)
-		det.set_meta("tap", func(): detect_axis(f, sel, det))
-	var pr2 := K.hbox(v, 8); pr2.custom_minimum_size.y = 44
-	ui.bPad = K.btn(pr2, "遙控器：" + ("開" if cfg.pad else "關"), func(): cfg.pad = not cfg.pad; save(); build_menu())
-	K.set_btn_on(ui.bPad, cfg.pad); ui.bPad.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	ui.padInfo = K.lbl(pr2, "尚未偵測到遙控器", 12); ui.padInfo.modulate.a = 0.65; ui.padInfo.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	var gap3 := Control.new(); gap3.custom_minimum_size.y = 18; v.add_child(gap3)
-	var go = K.go_btn(v, "繼續飛行" if game.mode != null else "完成", _menu_go)
-	ui.bGo_l = go[1]
-	var gap4 := Control.new(); gap4.custom_minimum_size.y = 6; v.add_child(gap4)
-	ui.bHome = K.btn(v, "回主畫面", go_home); ui.bHome.custom_minimum_size.y = 44; ui.bHome.visible = game.mode != null
-	var gap5 := Control.new(); gap5.custom_minimum_size.y = 8; v.add_child(gap5)
-	_mini(v, "小技巧：油門推到底滑跑，速度夠了輕輕往下拉升降舵起飛。地面視角最像真實飛 RC，飛機朝你飛來時左右是反的！").custom_minimum_size.x = cw
+	if ui.has("menu") and ui.menu.visible: ui.menu.refresh()          # 沒打開就不用重畫，打開時會自己更新
 
 # ================= 飛行參數微調（每架飛機各自記住）=================
 var _tune_from_menu := false
@@ -1577,10 +1472,23 @@ func _build_tune() -> void:
 	K.btn(top, "全部還原", func(): cfg.tune.erase(cfg.plane); save(); build_tune(), 13, 38)
 	var ok := K.btn(top, "套用並返回", close_tune, 14, 38); K.set_btn_on(ok, true)
 	ui.tuneSt = K.lbl(m, "", 13, true, Color("ffd54f")); ui.tuneSt.anchor_right = 1; ui.tuneSt.offset_left = 16; ui.tuneSt.offset_right = -16; ui.tuneSt.offset_top = 52; ui.tuneSt.clip_text = true
-	var sc := K.scroll(m); K.full(sc); sc.offset_top = 76; ui.tuneScroll = sc
-	var mg := K.margin(sc, 0, 0, 24, 0); mg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var cc := CenterContainer.new(); cc.mouse_filter = Control.MOUSE_FILTER_IGNORE; cc.size_flags_horizontal = Control.SIZE_EXPAND_FILL; mg.add_child(cc)
-	ui.tune_v = K.vbox(cc, 0)
+	ui.tuneSide = K.vbox(m, 4)
+	var sc := K.scroll(m); K.full(sc); sc.offset_top = 80; sc.offset_left = 136; sc.offset_right = -10; ui.tuneScroll = sc
+	ui.tune_v = K.vbox(K.margin(sc, 0, 0, 24, 0), 0)
+
+var tune_cat := "機體"
+func _tune_tabs() -> void:
+	K.clear(ui.tuneSide); ui.tuneSide.position = Vector2(12, 80); ui.tuneSide.size = Vector2(SettingsPage.SIDE_W, 0)
+	var cats2 := []
+	for t in JsbBuilder.TUNE: if not tinfo.hidden(t[0]) and not t[1] in cats2: cats2.append(t[1])
+	if not tune_cat in cats2: tune_cat = cats2[0]
+	for c in cats2:
+		var n := 0; var sel: bool = c == tune_cat
+		for t in JsbBuilder.TUNE: if t[1] == c and tune_of(cfg.plane).has(t[0]): n += 1
+		var cd := K.card(ui.tuneSide, K.sbox(Color(1, 0.48, 0.1, 0.9) if sel else Color(1, 1, 1, 0.06), 10, Color(0, 0, 0, 0), 0, Vector4(0, 6, 0, 12)))
+		cd[0].custom_minimum_size = Vector2(SettingsPage.SIDE_W, 42)
+		var l := K.lbl(cd[1], c + ("（%d）" % n if n else ""), 15, sel); l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER; l.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		K.tap(cd[0], func(): tune_cat = c; ui.tuneScroll.scroll_vertical = 0; build_tune())
 
 var tinfo: TuneInfo
 var _tune_notes := {}
@@ -1589,17 +1497,17 @@ func build_tune() -> void:
 	var v: VBoxContainer = ui.tune_v
 	K.clear(v); _tune_notes = {}
 	spec_of(cfg.plane); tinfo = TuneInfo.new(_specs[cfg.plane], tune_of(cfg.plane))
-	var cw: float = min(760.0, root.size.x - 40); v.custom_minimum_size.x = cw
+	_tune_tabs()
+	var cw: float = root.size.x - 156; v.custom_minimum_size.x = cw
 	ui.tuneT.text = info(cfg.plane).name
 	var b: Dictionary = tinfo.base
-	K.wrap(K.lbl(v, "尺寸：翼展 %.0f mm　機長 %.0f mm　平均弦長 %.0f mm　翼面積 %.1f dm²" % [b.span, b.len, b.chord, b.S], 13)).custom_minimum_size.x = cw
-	if cfg.plane == "trainer": _mini(v, "真機參考（FMS Ranger 1220）：翼展 1220 mm、機長 947 mm、翼面積 25.4 dm²、3S 電池、10×5 槳。").custom_minimum_size.x = cw
-	_mini(v, "黃字是照目前設定估算的結果，會跟著變。只影響自由模式的這架飛機，教學與考照固定用預設值。").custom_minimum_size.x = cw
-	var cat := ""
+	if tune_cat == "機體":
+		K.wrap(K.lbl(v, "尺寸：翼展 %.0f mm　機長 %.0f mm　平均弦長 %.0f mm　翼面積 %.1f dm²" % [b.span, b.len, b.chord, b.S], 13)).custom_minimum_size.x = cw
+		if cfg.plane == "trainer": _mini(v, "真機參考（FMS Ranger 1220）：翼展 1220 mm、機長 947 mm、翼面積 25.4 dm²、3S 電池、10×5 槳。").custom_minimum_size.x = cw
+		_mini(v, "黃字是照目前設定估算的結果。只影響自由模式的這架飛機，教學與考照固定用預設值。").custom_minimum_size.x = cw
 	for t in JsbBuilder.TUNE:
 		var k: String = t[0]
-		if tinfo.hidden(k): continue
-		if t[1] != cat: cat = t[1]; _h3(v, cat)
+		if tinfo.hidden(k) or t[1] != tune_cat: continue
 		var I := tinfo
 		var def := float(t[6]); var u0 := I.unit(k, def); var p1 := I.top(k, t[4])
 		var ua := I.unit(k, t[3]); var ub := I.unit(k, p1); var lo := minf(ua, ub); var hi := maxf(ua, ub)
@@ -1619,6 +1527,7 @@ func build_tune() -> void:
 		_tune_notes[k] = nl
 		var real: String = TuneInfo.REAL.get(cfg.plane, {}).get(k, "")
 		var d := _mini(v, I.meta(k)[2] + "預設 " + I.fmt(k, u0) + ("；" + real if real != "" else "") + "。" + t[8]); d.custom_minimum_size.x = cw; d.modulate.a = 0.6
+		var gp := Control.new(); gp.custom_minimum_size.y = 8; v.add_child(gp)
 	_tune_show()
 
 func _tune_show() -> void:
@@ -1633,7 +1542,7 @@ func _tune_refresh() -> void:
 	_tune_dirty = true
 	await get_tree().create_timer(0.12).timeout
 	_tune_dirty = false
-	if ui.tune.visible and tinfo: tinfo.refresh(tune_of(cfg.plane)); _tune_show()
+	if ui.tune.visible and tinfo: tinfo.refresh(tune_of(cfg.plane)); _tune_show(); _tune_tabs()
 
 func _tune_set(k: String, x: float, def: float) -> void:
 	var d: Dictionary = tune_of(cfg.plane).duplicate()
@@ -1664,40 +1573,14 @@ func close_tune() -> void:
 	if _tune_from_menu: build_menu(); ui.menu.visible = true; return
 	ui.fly.visible = game.mode != null; resume()
 
-func detect_axis(f: String, sel: Button, det: Button) -> void:
-	poll_pad()
-	if pad_axes == null: toast("找不到遙控器", "請用 USB 線接上電腦並切到搖桿模式" if desktop else "請用 USB OTG 接上並切到搖桿模式"); return
-	var base: Array = pad_axes.duplicate(); var dev := []
-	for i in 12: dev.append(0.0)
-	det.text = "撥動…"
-	var t0 := now_t
-	while now_t - t0 < 2.5:
-		await get_tree().process_frame
-		poll_pad()
-		for i in 12: dev[i] = max(dev[i], abs(pad_axes[i] - base[i]))
-	var best := 0
-	for i in 12: if dev[i] > dev[best]: best = i
-	det.text = "偵測"
-	if dev[best] < 0.2: toast("沒有偵測到動作"); return
-	cfg.map[f][0] = best; save(); sel.text = AXN[best] + " ▾"
-	toast("已設定為 %s 軸" % AXN[best])
-
-func menu_tick() -> void:
-	if not ui.menu.visible or not ui.has("padInfo"): return
-	poll_pad()
-	var ok: bool = pad_axes != null and now_t - pad_seen < 3.0
-	ui.padInfo.text = ("已連接：" + (pad_name if pad_name != "" else "USB 遙控器")) if ok else "尚未偵測到遙控器"
-	for f in ui.mapBars:
-		var mp: Array = cfg.map[f]
-		var v: float = pad_axes[int(mp[0])] if ok and int(mp[0]) >= 0 else 0.0
-		if mp[1]: v = -v
-		ui.mapBars[f].anchor_right = (v + 1) * 0.5
+func menu_tick(dt: float) -> void:
+	if ui.menu.visible: ui.menu.tick(dt)
 
 func change_site() -> void:
-	toast("切換場地中…")
 	world.queue_free()
 	world = World.new(); add_child(world); world.build(cfg.site, cfg.qual > 0)
 	_apply_quality()
+	if game.mode == "free": reset_plane(false)          # 換到新場地的起飛點，不要停在障礙物裡
 
 func open_menu() -> void:
 	pause(); build_menu(); ui.menu.visible = true; ui.fly.visible = false; ui.menuScroll.scroll_vertical = 0
@@ -1789,13 +1672,13 @@ func _input(e: InputEvent) -> void:
 
 var _last_down := Vector2.ZERO
 func _down(i: int, p: Vector2) -> void:
-	_last_down = p
+	_last_down = p; fling = {}
 	var modal := _modal()
 	var t = _tap_at(p, modal)
 	var rec := {"start": p, "moved": false, "target": t, "scroll": _scroll_at(p, modal), "kind": ""}
 	touches[i] = rec
 	if t:
-		if t.has_meta("slider"): rec.kind = "slider"; _slide(t, p)
+		if t.has_meta("slider"): rec.kind = "slider"; rec.on = false; rec.v0 = t.value        # 先看手指往哪個方向動：橫的才調數值，直的是捲動
 		elif t.has_meta("hold"): rec.kind = "hold"; t.get_meta("hold").call(true)
 		else: rec.kind = "tap"; t.modulate = Color(1, 1, 1, t.modulate.a) * Color(0.8, 0.8, 0.8)
 		return
@@ -1809,15 +1692,44 @@ func _down(i: int, p: Vector2) -> void:
 			s.id = i; s.ox = p.x; s.oy = p.y; s.sx = s.x; s.sy = s.y if throttle_stick() == k else 0.0
 			rec.kind = "stick"; rec.stick = k
 
+# 在滑軌上點一下：直接跳到那個位置
 func _slide(s: HSlider, p: Vector2) -> void:
 	var r := s.get_global_rect()
 	s.value = s.min_value + clamp((p.x - r.position.x - 9) / (r.size.x - 18), 0.0, 1.0) * (s.max_value - s.min_value)
+
+func _scroll_to(rec: Dictionary, p: Vector2) -> void:
+	var sc: ScrollContainer = rec.scroll
+	if not is_instance_valid(sc): return
+	# 從按下的位置算總位移；逐格取整數會把慢慢滑的小位移丟掉
+	if not rec.has("s0"): rec.s0 = Vector2(sc.scroll_horizontal, sc.scroll_vertical) + p; rec.vel = Vector2.ZERO; rec.lp = p; rec.lt = Time.get_ticks_usec()
+	if sc.get_meta("h"): sc.scroll_horizontal = roundi(rec.s0.x - p.x)
+	else: sc.scroll_vertical = roundi(rec.s0.y - p.y)
+	var now := Time.get_ticks_usec(); var dt: float = (now - rec.lt) / 1e6
+	if dt > 0.004: rec.vel = rec.vel.lerp((rec.lp - p) / dt, 0.5); rec.lp = p; rec.lt = now
+
+# 放手後的慣性捲動
+var fling := {}
+func _fling_tick(dt: float) -> void:
+	if fling.is_empty(): return
+	var sc = fling.s
+	if not is_instance_valid(sc) or not sc.is_visible_in_tree() or fling.v.length() < 20: fling = {}; return
+	fling.p += fling.v * dt; fling.v *= exp(-4.0 * dt)
+	if sc.get_meta("h"): sc.scroll_horizontal = roundi(fling.p.x)
+	else: sc.scroll_vertical = roundi(fling.p.y)
 
 func _move(i: int, p: Vector2, rel: Vector2) -> void:
 	if not touches.has(i): return
 	var rec: Dictionary = touches[i]
 	match rec.kind:
-		"slider": _slide(rec.target, p); return
+		"slider":
+			if not is_instance_valid(rec.target): return
+			if not rec.on:
+				var d: Vector2 = p - rec.start
+				if absf(d.x) > 6 and absf(d.x) > absf(d.y): rec.on = true; rec.start = p
+				elif absf(d.y) > 8: rec.kind = "scroll"; rec.moved = true
+				return
+			var sl: HSlider = rec.target
+			sl.value = rec.v0 + (p.x - rec.start.x) / maxf(1.0, sl.size.x - 18) * (sl.max_value - sl.min_value); return
 		"hold": return
 		"hangar": hangar.drag(rel); return
 		"stick":
@@ -1826,18 +1738,19 @@ func _move(i: int, p: Vector2, rel: Vector2) -> void:
 			return
 	if not rec.moved and p.distance_to(rec.start) > 10:
 		rec.moved = true
-		if rec.target: rec.target.modulate = Color(1, 1, 1, rec.target.modulate.a)
-	if rec.moved and rec.scroll:
-		var sc: ScrollContainer = rec.scroll
-		if sc.get_meta("h"): sc.scroll_horizontal -= int(rel.x)
-		else: sc.scroll_vertical -= int(rel.y)
+		if rec.target and is_instance_valid(rec.target): rec.target.modulate = Color(1, 1, 1, rec.target.modulate.a)
+	if rec.moved and rec.scroll: _scroll_to(rec, p)
 	elif rec.moved and rec.kind == "tap" and _modal() == hangar and rec.scroll == null:
 		hangar.drag(rel)
 
 func _up(i: int, p: Vector2) -> void:
 	if not touches.has(i): return
 	var rec: Dictionary = touches[i]; touches.erase(i)
+	if rec.has("s0") and is_instance_valid(rec.scroll) and Time.get_ticks_usec() - rec.lt < 60000:
+		fling = {"s": rec.scroll, "v": rec.vel.limit_length(3000), "p": Vector2(rec.scroll.scroll_horizontal, rec.scroll.scroll_vertical)}
 	match rec.kind:
+		"slider":
+			if is_instance_valid(rec.target) and not rec.on: _slide(rec.target, p)
 		"hold": rec.target.get_meta("hold").call(false)
 		"hangar": hangar.release()
 		"stick":
@@ -1890,6 +1803,92 @@ func _tap_text(txt: String) -> void:
 			return
 	print("找不到按鈕：", txt)
 
+func _drag(a: Vector2, b: Vector2, n := 12) -> void:
+	var tf := get_viewport().get_final_transform(); var last := a
+	for i in n + 2:
+		var p := a.lerp(b, clampf(i / float(n), 0.0, 1.0))
+		if i == 0 or i == n + 1:
+			var ev := InputEventScreenTouch.new(); ev.index = 0; ev.position = tf * p; ev.pressed = i == 0; Input.parse_input_event(ev)
+		else:
+			var ev := InputEventScreenDrag.new(); ev.index = 0; ev.position = tf * p; ev.relative = tf.basis_xform(p - last); Input.parse_input_event(ev)
+		last = p; await get_tree().process_frame
+
+func _ck(n: String, ok: bool) -> void: print(("OK  " if ok else "NG  ") + n)
+
+# 設定頁與障礙物自動檢查
+func _settest(dir: String) -> void:
+	var find_s := func() -> HSlider:
+		for c in K.taps: if c is HSlider and c.is_visible_in_tree(): return c
+		return null
+	if dir == "-": get_window().size = Vector2i(1560, 728); await get_tree().process_frame
+	start_free(); await get_tree().create_timer(1.0).timeout
+	open_menu(); await get_tree().process_frame
+	for i in ui.menu.side.get_child_count():
+		var t: Array = SettingsPage.TABS[i]; var tc: Vector2 = ui.menu.side.get_child(i).get_global_rect().get_center()
+		await _drag(tc, tc, 1); await get_tree().process_frame; _ck("分頁 " + t[1], ui.menu.tab == t[0])
+		if dir != "-": await _shot(dir, "set_" + t[0])
+		var over: float = ui.menu.v.get_combined_minimum_size().y - ui.menuScroll.size.y
+		print("    高 %d／可視 %d　寬 %d／%d" % [ui.menu.v.size.y, ui.menuScroll.size.y, ui.menu.v.get_combined_minimum_size().x, ui.menuScroll.size.x])
+		_ck("寬度沒有超出 " + t[1], ui.menu.v.get_combined_minimum_size().x <= ui.menuScroll.size.x)
+	# 直向滑過滑桿：要捲動，數值不能變
+	ui.menu.open_tab("ctl"); for i in 3: await get_tree().process_frame
+	var s: HSlider = find_s.call(); var c := s.get_global_rect().get_center(); var v0 := s.value
+	await _drag(c, c + Vector2(3, -120)); await get_tree().process_frame
+	_ck("直滑不改數值", s.value == v0); _ck("直滑會捲動", ui.menuScroll.scroll_vertical >= 60)
+	fling = {}; ui.menuScroll.scroll_vertical = 0; for i in 2: await get_tree().process_frame
+	c = s.get_global_rect().get_center()
+	await _drag(c, c + Vector2(60, 2)); _ck("橫滑會調數值 %s→%s" % [v0, s.value], s.value > v0 and cfg.rate == s.value)
+	for x in ["還原本頁預設值", "再按一次就還原"]:
+		ui.menuScroll.scroll_vertical = 9999; await get_tree().process_frame; await _tap_text(x)
+	_ck("還原預設", int(cfg.rate) == 80 and cfg["as"].size() == 6); ui.menuScroll.scroll_vertical = 0; await get_tree().process_frame
+	await _tap_text("靈敏"); _ck("手感快選", int(cfg.rate) == 110 and int(cfg.expo) == 15)
+	await _tap_text("標準")
+	# 存檔再讀回來，選項仍然要亮著（JSON 讀回來的數字是小數）
+	save(); _load_cfg(); ui.menu.refresh(); for i in 2: await get_tree().process_frame
+	var lit := 0
+	for t in K.taps: if t is PanelContainer and t.is_visible_in_tree() and ui.menuScroll.is_ancestor_of(t):
+		var sb = t.get_theme_stylebox("panel"); if sb is StyleBoxFlat and sb.bg_color == K.ORANGE: lit += 1
+	_ck("重開後三組選項都亮著（%d）" % lit, lit == 3)
+	# 風向
+	for w in [[0, Vector3(0, 0, 1)], [1, Vector3(1, 0, 0)], [2, Vector3(-1, 0, 0)], [3, Vector3(0, 0, -1)]]:
+		cfg.wdir = w[0]; cfg.wind = 5; apply_wind(); _ck("風向 %d" % w[0], fm.wind.normalized().distance_to(w[1]) < 0.01)
+	cfg.wdir = 1; game.mode = "exam"; apply_wind(); _ck("考照固定逆風", fm.wind.z > 4.9); game.mode = "free"; cfg.wdir = 0; cfg.wind = 2; apply_wind()
+	# 遙控器快速設定：假的軸值
+	ui.menu.open_tab("pad"); pad_axes = [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]; pad_name = "測試"
+	ui.menu.wiz = 0; ui.menu.wiz_hold = -1.0; ui.menu.wiz_base = pad_axes.duplicate(); ui.menu.refresh()
+	for st in [[-1, 0.0, 1.9], [2, -1.0, 0.7], [2, 1.0, 0.3], [0, 1.0, 0.7], [0, 0.0, 0.3], [1, -1.0, 0.7], [1, 0.0, 0.3], [3, 1.0, 0.7], [3, 0.0, 0.3]]:
+		if st[0] >= 0: pad_axes[st[0]] = st[1]
+		var t0 := now_t
+		while now_t - t0 < st[2]: pad_seen = now_t; await get_tree().process_frame
+		if st[0] == 0 and st[1] == 1.0 and dir != "-": await _shot(dir, "set_wiz"); pad_seen = now_t
+	print("    對應 ", cfg.map); _ck("快速設定", str(cfg.map.thr) == str([2, true]) and str(cfg.map.ail) == str([0, false]) and str(cfg.map.ele) == str([1, true]) and str(cfg.map.rud) == str([3, false]) and cfg.pad)
+	cfg.pad = false; pad_axes = null; save()
+	# 障礙物
+	_menu_go()
+	for site in ["std", "zhutian"]:
+		cfg.site = site; change_site(); await get_tree().process_frame; await get_tree().process_frame
+		var by := {}
+		for o in world.solids: by[o.name] = by.get(o.name, 0) + 1
+		print("    ", site, " 障礙物 ", by)
+		paused = true
+		var q := Quaternion.IDENTITY
+		_ck("跑道淨空 " + site, range(-70, 71, 2).all(func(z): return [-6.0, 0.0, 6.0].all(func(x): return world.hit_plane(Vector3(x, 0.25, z), q, fm.hard, 0.2) == "")))
+		var P: Vector3 = Vector3(52, 3, -10) if site == "std" else Vector3(62, 1.6, 16)
+		_ck("撞建築物 " + site, world.hit_plane(P, q, fm.hard, 0.2) == "建築物"); _ck("屋頂上方可飛 " + site, world.hit_plane(P + Vector3(0, 8, 0), q, fm.hard, 0.2) == "")
+		_ck("翼尖擦到風向袋桿 " + site, world.hit_plane(Vector3(-13.45, 2, -30), q, fm.hard, 0.2) == "桿子"); _ck("離桿子 1 公尺不算 " + site, world.hit_plane(Vector3(-12.3, 2, -30), q, fm.hard, 0.2) == "")
+	# 真的飛過去撞機棚
+	paused = false; cfg.site = "std"; change_site(); reset_plane(true, {"x": 52.0, "y": 4.0, "z": 25.0}); cfg.cam = 0; set_cam(0)
+	var t1 := now_t
+	while not fm.crashed and now_t - t1 < 5.0: await get_tree().process_frame
+	_ck("飛向機棚會墜機（%s）" % fm.crash_info, fm.crash_info.contains("建築物"))
+	if dir != "-": await _shot(dir, "set_crash")
+	var us := Time.get_ticks_usec()
+	for i in 2000: world.hit_plane(Vector3(i * 0.2, 5, 10), Quaternion.IDENTITY, fm.hard, 0.2)
+	print("    碰撞檢查 %.1f 微秒／次" % ((Time.get_ticks_usec() - us) / 2000.0))
+	cfg.stickSz = 130; cfg.stickA = 60; cfg.showFps = true; cfg.qual = 2; apply_settings(); reset_plane(true); set_cam(1); await get_tree().create_timer(1.0).timeout
+	if dir != "-": await _shot(dir, "set_hud")
+	print("SETTEST END")
+
 func _autotest(dir: String) -> void:
 	if OS.get_environment("RCGD_FLOW") != "":
 		# 教學第 1 課：照步驟推拉油門，應該完成並跳出完成對話框
@@ -1926,11 +1925,11 @@ func _autotest(dir: String) -> void:
 		get_tree().quit(); return
 	if OS.get_environment("RCGD_TUNE") != "":
 		start_free(); await get_tree().create_timer(1.5).timeout; await _shot(dir, "t_fly")
-		await _tap_text("微調"); await _shot(dir, "t_page"); ui.tuneScroll.scroll_vertical = 900; await _shot(dir, "t_page2")
+		await _tap_text("微調"); await _shot(dir, "t_page"); await _tap_text("氣動力"); await _shot(dir, "t_page2"); await _tap_text("機體")
 		ui.tuneScroll.scroll_vertical = 0; await get_tree().process_frame
 		for i in 10: await _tap_text("＋")
-		await get_tree().create_timer(0.5).timeout; ui.tuneScroll.scroll_vertical = 0; await _shot(dir, "t_changed"); ui.tuneScroll.scroll_vertical = 1450; await _shot(dir, "t_page3"); print("調整 ", cfg.tune); _tune_copy(); await _tap_text("套用並返回"); print("微調後質量 ", fm.spec.mass, " 引擎 ", fm is JsbModel)
-		await _shot(dir, "t_after"); await _tap_text("☰"); await _shot(dir, "t_menu"); ui.menuScroll.scroll_vertical = 0; await _tap_text("飛行參數微調"); await _shot(dir, "t_from_menu"); await _tap_text("套用並返回")
+		await get_tree().create_timer(0.5).timeout; ui.tuneScroll.scroll_vertical = 0; await _shot(dir, "t_changed"); await _tap_text("動力"); await _shot(dir, "t_page3"); print("調整 ", cfg.tune); _tune_copy(); await _tap_text("套用並返回"); print("微調後質量 ", fm.spec.mass, " 引擎 ", fm is JsbModel)
+		await _shot(dir, "t_after"); await _tap_text("☰"); await _shot(dir, "t_menu"); await _tap_text("飛行參數微調"); await _shot(dir, "t_from_menu"); await _tap_text("套用並返回")
 		_menu_go(); reset_plane(true, {"y": 12.0, "x": 0.0, "z": 20.0}); cfg.cam = 0; set_cam(0); cfg.fmode = "manual"
 		fm.q = Quaternion(Vector3(1, 0, 0), -0.8); fm.vel = fm.q * Vector3(0, 0, -14)
 		await get_tree().create_timer(1.6).timeout; await _shot(dir, "t_crash"); print("墜機 ", fm.crash_info, " 碎片 ", debris.size())
@@ -1944,9 +1943,10 @@ func _autotest(dir: String) -> void:
 			paused = false; reset_plane(true, v[1]); set_cam(0); await get_tree().create_timer(0.7).timeout; paused = true; await _shot(dir, v[0])
 			paused = false; set_cam(1); await get_tree().create_timer(0.2).timeout; paused = true; await _shot(dir, v[0] + "_gnd")
 		if world.splat: print("排序 ", world.splat.sort_ms, " ms")
-		paused = false; open_menu(); await get_tree().process_frame; ui.menuScroll.scroll_vertical = 130; await _shot(dir, "s_menu")
+		paused = false; open_menu(); await _shot(dir, "s_menu")
 		start_lesson(LESSONS[0]); print("教學場地：", cfg.site)
 		get_tree().quit(); return
+	if OS.get_environment("RCGD_SET") != "": await _settest(dir); get_tree().quit(); return
 	if OS.get_environment("RCGD_QUICK") != "":
 		start_free(); await get_tree().create_timer(1.0).timeout; await _shot(dir, "q_ground")
 		reset_plane(true, {"x": -100.0, "y": 30.0, "z": -60.0, "heading": PI}); await get_tree().create_timer(1.0).timeout; await _shot(dir, "q_air")
@@ -1954,18 +1954,15 @@ func _autotest(dir: String) -> void:
 	await _shot(dir, "home")
 	await _tap_text("自由模式"); await _shot(dir, "hangar")
 	await _tap_text("開始飛行"); await get_tree().create_timer(1.5).timeout; await _shot(dir, "fly_ground")
-	await _tap_text("☰"); await _shot(dir, "menu")
-	ui.menuScroll.scroll_vertical = 700; await _shot(dir, "menu2")
-	ui.menuScroll.scroll_vertical = 1500; await _shot(dir, "menu3")
-	ui.menuScroll.scroll_vertical = 99999; await get_tree().process_frame; await _tap_text("回主畫面"); await _tap_text("新手教學"); await _shot(dir, "tutlist")
+	await _tap_text("☰"); await _shot(dir, "menu"); await _tap_text("回主畫面"); await _tap_text("新手教學"); await _shot(dir, "tutlist")
 	await _tap_text("控制馬達推力"); await _shot(dir, "dialog")
 	await _tap_text("開始練習"); await get_tree().create_timer(1.5).timeout; await _shot(dir, "lesson")
-	await _tap_text("☰"); ui.menuScroll.scroll_vertical = 99999; await get_tree().process_frame; await _tap_text("回主畫面"); await _tap_text("考照模式"); await _shot(dir, "examlist")
+	await _tap_text("☰"); await _tap_text("回主畫面"); await _tap_text("考照模式"); await _shot(dir, "examlist")
 	await _tap_text("完整術科測驗"); await _shot(dir, "examdlg")
 	ui.dlgScroll.scroll_vertical = 99999; await get_tree().process_frame; await _tap_text("開始測驗"); await _shot(dir, "precheck")
 	for t in Exam.PRE_CHECK: await _tap_text(t)
 	await _tap_text("完成檢查"); await get_tree().create_timer(2.0).timeout; await _shot(dir, "exam")
-	await _tap_text("☰"); ui.menuScroll.scroll_vertical = 99999; await get_tree().process_frame; await _tap_text("回主畫面"); await _tap_text("考照模式"); await _tap_text("高度保持五邊飛行"); await _tap_text("開始練習")
+	await _tap_text("☰"); await _tap_text("回主畫面"); await _tap_text("考照模式"); await _tap_text("高度保持五邊飛行"); await _tap_text("開始練習")
 	await get_tree().create_timer(3.0).timeout; await _shot(dir, "practice")
 	cfg.cam = 0; set_cam(0); await get_tree().create_timer(1.0).timeout; await _shot(dir, "chase")
 	print("practice: ", fm.airspeed, " ", fm.pos, " ", fm.crash_info, " RA ", RA)
