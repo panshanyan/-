@@ -16,6 +16,7 @@ var sun: DirectionalLight3D
 var env: Environment
 var site := ""
 var obst: Array = []           # 3DGS 場地的碰撞體：{name, x, z, r | hx, hz, y0, y1}
+var vox: Voxels                # 3DGS 場地的掃描碰撞
 var start_z := 50.0            # 地面起飛點
 var splat: Splats              # 3DGS 大窗
 var splat_pip: Splats          # 3DGS 小窗（鏡頭不同，要各自排序）
@@ -46,6 +47,7 @@ void sky() {
 func build(site_key: String, hi: bool) -> void:
 	site = site_key
 	var info: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/world_%s.json" % site))
+	Terrain.use_site(site); vox = Voxels.load_site(site)
 	runway_w = info.get("runway_w", 15.0 if site == "zhutian" else 12.0)
 	var pe: Array = info.get("pilot", [PILOT_STD.x, PILOT_STD.y, PILOT_STD.z]); PILOT = Vector3(pe[0], pe[1], pe[2])
 	start_z = info.get("start_z", 50.0); obst = info.get("obst", [])
@@ -134,7 +136,10 @@ func _build_splat(hi: bool) -> void:
 	if not splat.setup(site, 1.0 if hi else 0.45, L_SPLAT): splat.queue_free(); splat = null
 	splat_pip = Splats.new(); add_child(splat_pip)
 	if not splat_pip.setup(site, 0.4 if hi else 0.25, L_SPLAT_PIP): splat_pip.queue_free(); splat_pip = null
+	if Terrain.hf_n > 0: _splat_ground(); _ortho()
+	if site == "zhutian3d" and ResourceLoader.exists("res://data/ortho/far.jpg"): _horizon(); return
 	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hole := (Terrain.hf_n - 1) * 0.5 * Terrain.hf_cell - 8.0 if Terrain.hf_n > 0 else 0.0        # 中間改用實測地面
 	var ring := [0.0, 40.0, 80.0, 120.0, 160.0, 200.0, 260.0, 330.0, 420.0, 540.0, 700.0, 900.0, 1200.0, 1600.0, 2200.0, 3200.0]
 	var seg := 72
 	for r in ring:
@@ -143,13 +148,85 @@ func _build_splat(hi: bool) -> void:
 			var g := 0.5 + 0.5 * sin(x * 0.021 + 2.0 * cos(z * 0.017))
 			st.set_color(Color(0.16, 0.2, 0.1).lerp(Color(0.1, 0.17, 0.08), g).lerp(Color(0.2, 0.2, 0.17), clampf(1.0 - r / 130.0, 0.0, 1.0)))
 			st.set_normal(Vector3.UP)
-			st.add_vertex(Vector3(x, Terrain.height(x, z) - (1.2 if r < 250.0 else 0.0), z))
+			st.add_vertex(Vector3(x, Terrain.height(x, z) - (30.0 if r * 1.05 < hole else (1.2 if r < 250.0 or hole > 0.0 and r < hole * 1.5 else 0.0)), z))
 	for i in ring.size() - 1:
 		for a in seg:
 			var b := (a + 1) % seg; var u := i * seg; var v := (i + 1) * seg
 			for k in [u + a, v + a, v + b, u + a, v + b, u + b]: st.add_index(k)
 	var gm := StandardMaterial3D.new(); gm.vertex_color_use_as_albedo = true; gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; gm.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var mi := MeshInstance3D.new(); mi.mesh = st.commit(); mi.material_override = gm; mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(mi)
+
+# 掃描沒拍清楚的地方會有洞：在下面墊一層實測地面（顏色也取自掃描）
+func _splat_ground() -> void:
+	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n := Terrain.hf_n; var h := (n - 1) * 0.5
+	for j in n:
+		for i in n:
+			var k := j * n + i
+			st.set_color(Color8(Terrain.hf_col[k * 3], Terrain.hf_col[k * 3 + 1], Terrain.hf_col[k * 3 + 2]).srgb_to_linear())
+			st.set_normal(Vector3.UP); st.set_uv(Vector2(i, j) * Terrain.hf_cell / 25.6)
+			st.add_vertex(Vector3((i - h) * Terrain.hf_cell, Terrain.hf[k] - 0.25, (j - h) * Terrain.hf_cell))
+	for j in n - 1:
+		for i in n - 1:
+			var a := j * n + i
+			for q in [a, a + 1, a + n, a + 1, a + n + 1, a + n]: st.add_index(q)
+	var gm := StandardMaterial3D.new(); gm.vertex_color_use_as_albedo = true; gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; gm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if site == "zhutian3d" and ResourceLoader.exists("res://data/ortho/grass.jpg"):
+		gm.albedo_texture = load("res://data/ortho/grass.jpg"); gm.albedo_color = Color(1.75, 1.75, 1.75)      # 草紋（乘回大部分亮度）
+		gm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	var mi := MeshInstance3D.new(); mi.mesh = st.commit(); mi.material_override = gm; mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(mi)
+
+# 遠景：300 公尺外的田野平面＋一圈實拍地平線（影片畫面拼成）
+func _horizon() -> void:
+	var g := func(vs: PackedVector3Array, uv: PackedVector2Array, ix: PackedInt32Array, m: StandardMaterial3D) -> void:
+		var arr := []; arr.resize(Mesh.ARRAY_MAX); arr[Mesh.ARRAY_VERTEX] = vs; arr[Mesh.ARRAY_TEX_UV] = uv; arr[Mesh.ARRAY_INDEX] = ix
+		var am := ArrayMesh.new(); am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; m.cull_mode = BaseMaterial3D.CULL_DISABLED; m.disable_fog = true
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC; m.texture_repeat = false
+		var mi := MeshInstance3D.new(); mi.mesh = am; mi.material_override = m; mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(mi)
+	var e := (Terrain.hf_n - 1) * 0.5 * Terrain.hf_cell; var s := 2600.0
+	var vs := PackedVector3Array(); var uv := PackedVector2Array(); var ix := PackedInt32Array()
+	for r in [[-s, -s, s, -e], [-s, e, s, s], [-s, -e, -e, e], [e, -e, s, e]]:
+		var k := vs.size()
+		for c in [[0, 1], [2, 1], [2, 3], [0, 3]]:
+			var p := Vector3(r[c[0]], -0.25, r[c[1]]); vs.append(p); uv.append(Vector2(p.x, p.z) / (2.0 * s) + Vector2(0.5, 0.5))
+		ix.append_array([k, k + 1, k + 2, k, k + 2, k + 3])
+	var fm := StandardMaterial3D.new(); fm.albedo_texture = load("res://data/ortho/far.jpg"); g.call(vs, uv, ix, fm)
+	var rad := 2500.0
+	for h in 2:
+		vs = PackedVector3Array(); uv = PackedVector2Array(); ix = PackedInt32Array()
+		for a in 65:
+			var t := (h + a / 64.0) * PI
+			for q in 2:
+				vs.append(Vector3(sin(t) * rad, 7.0 + rad * tan(deg_to_rad(6.0 if q == 0 else -2.0)), -cos(t) * rad)); uv.append(Vector2(a / 64.0, float(q)))
+			if a < 64: ix.append_array([a * 2, a * 2 + 1, a * 2 + 2, a * 2 + 2, a * 2 + 1, a * 2 + 3])
+		var m := StandardMaterial3D.new(); m.albedo_texture = load("res://data/ortho/hz_%d.png" % h); m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED; m.render_priority = -15
+		g.call(vs, uv, ix, m)
+
+# 空拍正射影像地面：每塊 51.2 公尺，貼在實測高度上（近看也清楚，輪胎就壓在上面）
+const ORTHO_T := 51.2
+func _ortho() -> void:
+	if not ResourceLoader.exists("res://data/ortho/g_0_0.jpg") or site != "zhutian3d": return
+	var q := 32
+	for j in 7:
+		for i in 6:
+			var tex: Texture2D = load("res://data/ortho/g_%d_%d.jpg" % [i, j])
+			if tex == null: continue
+			var x0 := -153.6 + i * ORTHO_T; var z0 := -204.8 + j * ORTHO_T
+			var vs := PackedVector3Array(); var uv := PackedVector2Array(); var ix := PackedInt32Array(); var nm := PackedVector3Array()
+			for b in q + 1:
+				for a in q + 1:
+					var x := x0 + ORTHO_T * a / q; var z := z0 + ORTHO_T * b / q
+					vs.append(Vector3(x, Terrain.height(x, z), z)); uv.append(Vector2(float(a) / q, float(b) / q)); nm.append(Vector3.UP)
+			for b in q:
+				for a in q:
+					var k := b * (q + 1) + a
+					ix.append_array([k, k + 1, k + q + 1, k + 1, k + q + 2, k + q + 1])
+			var arr := []; arr.resize(Mesh.ARRAY_MAX); arr[Mesh.ARRAY_VERTEX] = vs; arr[Mesh.ARRAY_TEX_UV] = uv; arr[Mesh.ARRAY_NORMAL] = nm; arr[Mesh.ARRAY_INDEX] = ix
+			var am := ArrayMesh.new(); am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+			var m := StandardMaterial3D.new(); m.albedo_texture = tex; m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; m.cull_mode = BaseMaterial3D.CULL_DISABLED
+			m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC; m.texture_repeat = false
+			var mi := MeshInstance3D.new(); mi.mesh = am; mi.material_override = m; mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(mi)
 
 func splat_tick(c: Vector3, pip: bool, pc: Vector3) -> void:
 	if splat: splat.tick(c)
@@ -158,6 +235,9 @@ func splat_tick(c: Vector3, pip: bool, pc: Vector3) -> void:
 # 撞到樹或 3DGS 場地的建物：回傳名稱，沒撞到回傳空字串
 func hit(p: Vector3) -> String:
 	if tree_hit(p): return "樹"
+	if vox:
+		var vc := vox.at(p)
+		if vc > 0: return Voxels.NAMES[vc]
 	for o in obst:
 		if p.y < o.y0 or p.y > o.y1: continue
 		if o.has("r"):
@@ -182,6 +262,10 @@ func hit_plane(c: Vector3, q: Quaternion, hard: Array, move: float) -> String:
 	for p in [c, a, b, n, t]:
 		var s := hit(p)
 		if s != "": return s
+	if vox:
+		var vs := vox.line(a, b)
+		if vs == "": vs = vox.line(n, t)
+		if vs != "": return vs
 	var g := clampf(move * 0.5, 0.02, 0.25)
 	for s in _near:
 		var bx: AABB = s.box.grow(g)

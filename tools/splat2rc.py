@@ -18,7 +18,7 @@ def read_ply(path):
         elif l == 'end_header': break
     return np.fromfile(f, dtype=np.dtype(names), count=n)
 
-def main(ply, align, key, out):
+def main(ply, align, key, out, pave=None, ground=None, drop=None):
     d = read_ply(ply); a = json.load(open(align)); M = np.array(a['M'], float); s = a['scale']; R = M[:3, :3] / s
     p = np.stack([d['x'], d['y'], d['z']], 1).astype(float) @ M[:3, :3].T + M[:3, 3]
     op = 1 / (1 + np.exp(-d['opacity'].astype(float)))
@@ -31,12 +31,20 @@ def main(ply, align, key, out):
     op = np.where(so[:, 2] > lim * 2.5, op * 0.5, op); sc = np.minimum(sc, lim[:, None])
     big = sc.max(1); r = np.hypot(p[:, 0], p[:, 2])
     keep = (op > 0.04) & (r < a.get('radius', 250)) & (p[:, 1] > a.get('ymin', -6)) & (p[:, 1] < a.get('ymax', 60)) & (big < a.get('big', 6)) & np.isfinite(p).all(1)
+    if drop is not None: x_ = drop(p, sc, col); keep &= ~x_; print('改用地面照片，去掉貼地 splat', x_.sum())
     area = np.sort(sc, 1)[:, 1] * np.sort(sc, 1)[:, 2]
     imp = op * np.sqrt(area) / np.maximum(r, 40) ** 0.5
     o = np.flatnonzero(keep); o = o[np.argsort(-imp[o])][:a.get('max', 400000)]
     print('splat', len(d), '->', len(o))
     A = np.einsum('ij,njk->nik', R, Q[o]) * sc[o][:, None, :]
     C = np.clip(A @ A.transpose(0, 2, 1) * 100, -60000, 60000)
+    if pave is not None:                                  # 鋪面：高度對齊、壓成薄片，貼地看才不會糊成一團
+        t = pave(p[o]) & (np.abs(p[o][:, 1]) < 0.4)
+        C[t, 1, :] = 0; C[t, :, 1] = 0; C[t, 1, 1] = 4e-4 * 100
+        p[o[t], 1] = p[o[t], 1] * 0.04; print('鋪面 splat', t.sum())
+    if ground is not None:                                # 草地：貼地的 splat 垂直厚度限制在約 7 公分
+        t = np.abs(p[o][:, 1] - ground(p[o])) < 0.35; f = np.minimum(1, 0.07 / np.sqrt(np.maximum(C[:, 1, 1] / 100, 1e-9))); f = np.where(t, f, 1)
+        C[:, 1, :] *= f[:, None]; C[:, :, 1] *= f[:, None]
     n = len(o); W = 1024; H = -(-n // W); N = W * H
     pad = lambda v, t: np.concatenate([v, np.zeros((N - n, v.shape[1]))]).astype(t).tobytes()
     z0 = np.zeros(n)

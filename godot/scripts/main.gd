@@ -2008,7 +2008,7 @@ func _autotest(dir: String) -> void:
 		cfg.site = OS.get_environment("RCGD_SPLAT"); change_site(); cfg.wind = 0; apply_wind()
 		start_free(); set_cam(1); print("3DGS：", world.splat.n if world.splat else 0, " 片，排序 ", world.splat.sort_ms if world.splat else 0.0, " ms")
 		await get_tree().create_timer(1.0).timeout; paused = true; await _shot(dir, "s_ground")
-		for v in [["s_air", {"x": 0.0, "y": 12.0, "z": 30.0}], ["s_high", {"x": 40.0, "y": 30.0, "z": 90.0, "heading": 0.6}]]:
+		for v in [["s_air", {"x": 0.0, "y": 12.0, "z": 30.0}], ["s_high", {"x": 40.0, "y": 30.0, "z": 90.0, "heading": 0.6}], ["s_far", {"x": 60.0, "y": 25.0, "z": 60.0, "heading": 0.9}]]:
 			paused = false; reset_plane(true, v[1]); set_cam(0); await get_tree().create_timer(0.7).timeout; paused = true; await _shot(dir, v[0])
 			paused = false; set_cam(1); await get_tree().create_timer(0.2).timeout; paused = true; await _shot(dir, v[0] + "_gnd")
 		if world.splat: print("排序 ", world.splat.sort_ms, " ms")

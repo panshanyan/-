@@ -138,14 +138,34 @@ func _apply() -> void:
 	if _tex == null: _tex = ImageTexture.create_from_image(im); _mat.set_shader_parameter("t_idx", _tex); _mat.set_shader_parameter("count", n)
 	else: _tex.update(im)
 
+# 分塊並行算距離與寫回順序；中間的排序用內建（C++）
+const CH := 6
+var _keys: Array = []
+var _all: PackedInt64Array
+var _res: Array = []
+func _key_part(q: int, c: Vector3) -> void:
+	var a := n * q / CH; var b := n * (q + 1) / CH; var p := pos
+	var k := PackedInt64Array(); k.resize(b - a)
+	for i in range(a, b): k[i - a] = (int(4.0e8 - c.distance_squared_to(p[i]) * 256.0) << 22) | i
+	_keys[q] = k
+
+func _out_part(q: int) -> void:
+	var a := n * q / CH; var b := n * (q + 1) / CH; var s := _all
+	var o := PackedFloat32Array(); o.resize(b - a)
+	for i in range(a, b): o[i - a] = s[i] & 0x3FFFFF
+	_res[q] = o
+
 func _sort(c: Vector3) -> void:
 	var t0 := Time.get_ticks_usec()
-	var keys := PackedInt64Array(); keys.resize(n)
-	var p := pos
-	for i in n: keys[i] = (int(4.0e8 - c.distance_squared_to(p[i]) * 256.0) << 20) | i
-	keys.sort()
-	var o := PackedFloat32Array(); o.resize(_w * _h)
-	for i in n: o[i] = keys[i] & 0xFFFFF
+	_keys = []; _keys.resize(CH); _res = []; _res.resize(CH)
+	WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(_key_part.bind(c), CH))
+	_all = PackedInt64Array()
+	for k in _keys: _all.append_array(k)
+	_keys = []; _all.sort()
+	WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(_out_part, CH))
+	var o := PackedFloat32Array()
+	for k in _res: o.append_array(k)
+	_res = []; _all = PackedInt64Array(); o.resize(_w * _h)
 	_out = o.to_byte_array()
 	sort_ms = (Time.get_ticks_usec() - t0) / 1000.0
 
