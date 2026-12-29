@@ -1,7 +1,8 @@
-# 場景：網頁版匯出的場地（竹田飛行場／標準練習場）＋天空、光、霧、雲
+# 場景：竹田飛行場實景（空拍掃描的 3DGS、正射影像地面、360 度實拍天空）＋教學與考照用的標線
 class_name World
 extends Node3D
 
+const SITE := "zhutian3d"
 const PILOT_X := 16.0
 const PILOT_Z := 0.0
 const PILOT_STD := Vector3(16, 1.7, 0)
@@ -37,37 +38,16 @@ void sky() {
 }
 """
 
-const SKY_SHADER := """
-shader_type sky;
-uniform vec3 top : source_color = vec3(0.184, 0.435, 0.784);
-uniform vec3 hor : source_color = vec3(0.839, 0.902, 0.949);
-uniform vec3 below : source_color = vec3(0.78, 0.84, 0.88);
-uniform vec3 sun_dir = vec3(-0.45, 0.72, 0.53);
-uniform float gam = 2.2;
-uniform float gain = 1.0;
-void sky() {
-	vec3 vp = EYEDIR;
-	float h = max(vp.y, 0.0);
-	vec3 c = mix(hor, top, pow(h, 0.5));
-	c = mix(c, below, smoothstep(0.0, -0.08, vp.y));
-	float s = max(dot(vp, normalize(sun_dir)), 0.0);
-	c += vec3(1.0, 0.9, 0.7) * (pow(s, 600.0) * 4.0 + pow(s, 12.0) * 0.25 + pow(s, 3.0) * 0.06);
-	COLOR = pow(c, vec3(gam)) * gain;
-}
-"""
-
 func build(site_key: String, hi: bool) -> void:
 	site = site_key
 	var info: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/world_%s.json" % site))
 	Terrain.use_site(site); vox = Voxels.load_site(site)
-	runway_w = info.get("runway_w", 15.0 if site == "zhutian" else 12.0)
+	runway_w = info.get("runway_w", 15.0)
 	var pe: Array = info.get("pilot", [PILOT_STD.x, PILOT_STD.y, PILOT_STD.z]); PILOT = Vector3(pe[0], pe[1], pe[2])
 	start_z = info.get("start_z", 50.0); obst = info.get("obst", [])
-	# 天空、環境光、霧（和網頁版顏色一致）
-	var sm := ShaderMaterial.new(); var sh := Shader.new(); sh.code = SKY_SHADER; sm.shader = sh
-	if site == "zhutian3d" and ResourceLoader.exists("res://data/ortho/sky.jpg"): sh.code = SKY_PANO; sm.set_shader_parameter("pano", load("res://data/ortho/sky.jpg"))
-	sm.set_shader_parameter("sun_dir", SUN_DIR.normalized())
-	sm.set_shader_parameter("gam", _ev("GAM", 2.2)); sm.set_shader_parameter("gain", _ev("GAIN", 1.0))
+	# 天空、環境光、霧
+	var sm := ShaderMaterial.new(); var sh := Shader.new(); sh.code = SKY_PANO; sm.shader = sh
+	sm.set_shader_parameter("pano", load("res://data/ortho/sky.jpg"))
 	var sky := Sky.new(); sky.sky_material = sm; sky.radiance_size = Sky.RADIANCE_SIZE_128
 	env = Environment.new()
 	env.background_mode = Environment.BG_SKY; env.sky = sky
@@ -86,62 +66,8 @@ func build(site_key: String, hi: bool) -> void:
 	sun.directional_shadow_max_distance = 60.0; sun.shadow_bias = 0.015; sun.shadow_normal_bias = 0.8; sun.shadow_blur = 1.0
 	sun.directional_shadow_blend_splits = true
 	add_child(sun)
-	if is_splat(site): _build_splat(hi)
-	else: _build_glb(hi)
-	_build_clouds(info, hi)
-
-# 一般場地：網頁版匯出的 GLB
-func _build_glb(hi: bool) -> void:
-	var scene: PackedScene = load("res://models/world_%s.glb" % site)
-	var root := scene.instantiate(); add_child(root)
-	var stack: Array = [root]
-	var biggest: MeshInstance3D = null
-	var bigsz := 0.0
-	while stack.size():
-		var n: Node = stack.pop_back(); stack.append_array(n.get_children())
-		if n.name == "sock": sock = n
-		if n is MeshInstance3D:
-			var mi: MeshInstance3D = n
-			var ex: Dictionary = mi.get_meta("extras") if mi.has_meta("extras") else {}
-			if ex.has("mm"): _multimesh(mi, ex); continue
-			var sz := mi.get_aabb().size.length()
-			if sz > bigsz: bigsz = sz; biggest = mi
-			for si in mi.mesh.get_surface_count():
-				var sm2 = mi.mesh.surface_get_material(si)
-				if sm2 is BaseMaterial3D: sm2.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-			if ex.has("lift"): mi.position.y *= 3.0          # 貼地鋪面：比網頁版多墊高一點，避免閃爍
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if hi else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_add_solids(root, biggest)
-	# 地形：用頂點色染色，往下沉一點讓鋪面不閃
-	if biggest:
-		biggest.position.y -= 0.04
-		for i in biggest.mesh.get_surface_count():
-			var m = biggest.mesh.surface_get_material(i)
-			if m is BaseMaterial3D:
-				m.vertex_color_use_as_albedo = true; m.vertex_color_is_srgb = false
-				m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-		biggest.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
-func _build_clouds(info: Dictionary, hi: bool) -> void:
-	trees = info.trees
-	for t in trees:
-		var k := Vector2i(floori(t[0] / 20.0), floori(t[1] / 20.0))
-		if not grid.has(k): grid[k] = []
-		grid[k].append(t)
-	var ctex: Texture2D = load("res://textures/cloud.png")
-	var cmat := StandardMaterial3D.new()
-	cmat.albedo_texture = ctex; cmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	cmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED; cmat.billboard_keep_scale = true; cmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	if splat: cmat.render_priority = -20          # 雲在 3DGS 後面
-	var cq := QuadMesh.new(); cq.size = Vector2(1, 1)
-	var n_cl: int = info.clouds.size() if hi else 22
-	if site == "zhutian3d" and ResourceLoader.exists("res://data/ortho/sky.jpg"): n_cl = 0          # 實拍天空已經有雲
-	for i in n_cl:
-		var c: Array = info.clouds[i]
-		var mi := MeshInstance3D.new(); mi.mesh = cq; mi.material_override = cmat
-		mi.position = Vector3(c[0], c[1], c[2]); mi.scale = Vector3(c[3], c[4], 1)
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(mi)
+	_build_splat(hi)
+	_build_marks()
 
 # 3DGS 場地：真實掃描的場景＋外圍用公式地形補滿
 func _build_splat(hi: bool) -> void:
@@ -150,25 +76,8 @@ func _build_splat(hi: bool) -> void:
 	if not splat.setup(site, 1.0 if hi else 0.45, L_SPLAT): splat.queue_free(); splat = null
 	splat_pip = Splats.new(); add_child(splat_pip)
 	if not splat_pip.setup(site, 0.4 if hi else 0.25, L_SPLAT_PIP): splat_pip.queue_free(); splat_pip = null
-	if Terrain.hf_n > 0: _splat_ground(); _ortho()
-	if site == "zhutian3d" and ResourceLoader.exists("res://data/ortho/far.jpg"): _horizon(); return
-	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var hole := (Terrain.hf_n - 1) * 0.5 * Terrain.hf_cell - 8.0 if Terrain.hf_n > 0 else 0.0        # 中間改用實測地面
-	var ring := [0.0, 40.0, 80.0, 120.0, 160.0, 200.0, 260.0, 330.0, 420.0, 540.0, 700.0, 900.0, 1200.0, 1600.0, 2200.0, 3200.0]
-	var seg := 72
-	for r in ring:
-		for a in seg:
-			var x: float = cos(a * TAU / seg) * r; var z: float = sin(a * TAU / seg) * r
-			var g := 0.5 + 0.5 * sin(x * 0.021 + 2.0 * cos(z * 0.017))
-			st.set_color(Color(0.16, 0.2, 0.1).lerp(Color(0.1, 0.17, 0.08), g).lerp(Color(0.2, 0.2, 0.17), clampf(1.0 - r / 130.0, 0.0, 1.0)))
-			st.set_normal(Vector3.UP)
-			st.add_vertex(Vector3(x, Terrain.height(x, z) - (30.0 if r * 1.05 < hole else (1.2 if r < 250.0 or hole > 0.0 and r < hole * 1.5 else 0.0)), z))
-	for i in ring.size() - 1:
-		for a in seg:
-			var b := (a + 1) % seg; var u := i * seg; var v := (i + 1) * seg
-			for k in [u + a, v + a, v + b, u + a, v + b, u + b]: st.add_index(k)
-	var gm := StandardMaterial3D.new(); gm.vertex_color_use_as_albedo = true; gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; gm.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var mi := MeshInstance3D.new(); mi.mesh = st.commit(); mi.material_override = gm; mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(mi)
+	_splat_ground(); _ortho()
+	_horizon()
 
 # 掃描沒拍清楚的地方會有洞：在下面墊一層實測地面（顏色也取自掃描）
 func _splat_ground() -> void:
@@ -246,6 +155,34 @@ func splat_tick(c: Vector3, pip: bool, pc: Vector3) -> void:
 	if splat: splat.tick(c)
 	if splat_pip and pip: splat_pip.tick(pc)
 
+# 教學與考照的場地標線（掃描的跑道上沒有）：中線、兩端起飛線（距中線 30 m）、4 m 寬主輪範圍線、8 字交叉點角錐、風向袋
+var marks: Node3D
+func _build_marks() -> void:
+	marks = Node3D.new(); marks.visible = false; add_child(marks)
+	var mat := func(c: Color) -> StandardMaterial3D:
+		var m := StandardMaterial3D.new(); m.albedo_color = c; m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; m.disable_fog = true; m.cull_mode = BaseMaterial3D.CULL_DISABLED; return m
+	var flat := func(w: float, l: float, m: Material, x: float, z: float) -> void:
+		var pm := PlaneMesh.new(); pm.size = Vector2(w, l)
+		var mi := MeshInstance3D.new(); mi.mesh = pm; mi.material_override = m; mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.position = Vector3(x, Terrain.height(x, z) + 0.05, z); marks.add_child(mi)
+	var white: Material = mat.call(Color("f4f4f4")); var yel: Material = mat.call(Color("ffc928"))
+	flat.call(runway_w, 0.35, mat.call(Color("ff4d3a")), 0.0, PILOT_Z)
+	for s in [-1.0, 1.0]:
+		flat.call(runway_w, 0.3, white, 0.0, PILOT_Z + s * 30.0)
+		for z in range(-68, 68, 6): flat.call(0.12, 3.0, yel, s * 2.0, z + 1.5)
+	var add := func(m: Mesh, c: Color, p: Vector3, par: Node3D) -> MeshInstance3D:
+		var mi := MeshInstance3D.new(); mi.mesh = m; mi.material_override = mat.call(c); mi.position = p; mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; par.add_child(mi); return mi
+	var cone := CylinderMesh.new(); cone.top_radius = 0.0; cone.bottom_radius = 0.35; cone.height = 0.8
+	add.call(cone, Color("ff6d00"), Vector3(PILOT_X - 50.0, Terrain.height(PILOT_X - 50.0, PILOT_Z) + 0.4, PILOT_Z), marks)
+	var sx := -14.0; var sz := -30.0; var sy := Terrain.height(sx, sz)
+	var pole := CylinderMesh.new(); pole.top_radius = 0.05; pole.bottom_radius = 0.07; pole.height = 6.0
+	add.call(pole, Color("d0d0d0"), Vector3(sx, sy + 3.0, sz), marks)
+	sock = Node3D.new(); sock.position = Vector3(sx, sy + 5.9, sz); marks.add_child(sock)
+	for i in 5:                                             # 橘白相間，沿 +Z 往外變細
+		var c := CylinderMesh.new(); c.bottom_radius = 0.32 - i * 0.035; c.top_radius = 0.32 - (i + 1) * 0.035; c.height = 0.44
+		var mi: MeshInstance3D = add.call(c, Color("ff5a12") if i % 2 == 0 else Color("f7f7f7"), Vector3(0, 0, 0.22 + i * 0.44), sock)
+		mi.rotation.x = PI / 2
+
 # 撞到樹或 3DGS 場地的建物：回傳名稱，沒撞到回傳空字串
 func hit(p: Vector3) -> String:
 	if tree_hit(p): return "樹"
@@ -260,7 +197,7 @@ func hit(p: Vector3) -> String:
 	return ""
 
 # 整架飛機（機翼一條線、機身一條線）有沒有碰到樹或建物；move＝這一格飛了多遠，避免高速時穿過細桿
-var solids: Array = []         # 一般場地的建物、桿子：{inv, box, c, r, name}
+var solids: Array = []         # 額外加上的建物、桿子：{inv, box, c, r, name}
 var _near: Array = []
 var _near_p := Vector3(1e9, 0, 0)
 func hit_plane(c: Vector3, q: Quaternion, hard: Array, move: float) -> String:
@@ -285,43 +222,6 @@ func hit_plane(c: Vector3, q: Quaternion, hard: Array, move: float) -> String:
 		var bx: AABB = s.box.grow(g)
 		if bx.intersects_segment(s.inv * a, s.inv * b) or bx.intersects_segment(s.inv * n, s.inv * t): return s.name
 	return ""
-
-func _add_solids(root: Node3D, terrain: Node) -> void:
-	var stack: Array = [root]
-	while stack.size():
-		var n: Node = stack.pop_back()
-		if n == sock: continue                              # 風向袋會轉，只算桿子
-		stack.append_array(n.get_children())
-		if not n is MeshInstance3D or n == terrain or n.is_queued_for_deletion() or n.mesh == null: continue
-		var ex: Dictionary = n.get_meta("extras") if n.has_meta("extras") else {}
-		if ex.has("lift") or ex.has("mm"): continue
-		var tf := Transform3D.IDENTITY; var k: Node = n
-		while k is Node3D and k != self: tf = k.transform * tf; k = k.get_parent()
-		var box: AABB = n.get_aabb(); var wb := tf * box
-		if wb.end.y < 0.9 or wb.size.x > 100.0: continue    # 角錐、矮樁、水面不算
-		var nm := "桿子" if maxf(wb.size.x, wb.size.z) < 0.5 and wb.size.y > 1.5 else ("建築物" if wb.size.y > 1.9 or wb.size.x > 6.0 else "障礙物")
-		if wb.size.y < 0.1: nm = "圍欄"
-		solids.append({"inv": tf.affine_inverse(), "box": box, "c": wb.get_center(), "r": wb.size.length() * 0.5, "name": nm})
-
-func _multimesh(mi: MeshInstance3D, ex: Dictionary) -> void:
-	var mats: Array = ex.mm
-	var cols: Array = ex.get("mc", [])
-	var n := mats.size() / 16
-	var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.use_colors = cols.size() > 0
-	mm.mesh = mi.mesh; mm.instance_count = n
-	for i in n:
-		var e := mats.slice(i * 16, i * 16 + 16)
-		var b := Basis(Vector3(e[0], e[1], e[2]), Vector3(e[4], e[5], e[6]), Vector3(e[8], e[9], e[10]))
-		mm.set_instance_transform(i, Transform3D(b, Vector3(e[12], e[13], e[14])))
-		if mm.use_colors: mm.set_instance_color(i, Color(cols[i * 3], cols[i * 3 + 1], cols[i * 3 + 2]))
-	var mmi := MultiMeshInstance3D.new(); mmi.multimesh = mm
-	mmi.transform = mi.transform
-	if mm.use_colors:
-		for i in mi.mesh.get_surface_count():
-			var m = mi.mesh.surface_get_material(i)
-			if m is BaseMaterial3D: m.vertex_color_use_as_albedo = true
-	mi.get_parent().add_child(mmi)
-	mi.queue_free()
 
 func tree_hit(p: Vector3) -> bool:
 	var k := Vector2i(floori(p.x / 20.0), floori(p.z / 20.0))

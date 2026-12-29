@@ -10,7 +10,7 @@ const L_PLANE := 2
 const L_GUIDE := 4
 
 var DEF := {"ctrl": "stick", "assistLvl": 70, "assist": true, "as": {"route": true, "stall": true, "coord": true, "roll": true, "reverse": false, "marker": true},
-	"site": "zhutian", "paint": "yellow", "plane": "trainer", "mode": 2, "rate": 80, "expo": 30, "wind": 2, "gust": 30, "qual": 1, "vol": 50, "cam": 1, "pip": 1,
+	"paint": "yellow", "plane": "trainer", "mode": 2, "rate": 80, "expo": 30, "wind": 2, "gust": 30, "qual": 1, "vol": 50, "cam": 1, "pip": 1,
 	"wdir": 0, "fps": 0, "showFps": false, "stickSz": 100, "stickA": 100,
 	"pad": false, "map": {"ail": [0, false], "ele": [1, true], "thr": [2, true], "rud": [3, false], "mode": [-1, false]}, "fmode": "stab", "done": {}, "practice": {}, "tune": {}, "sport3d": false}
 var cfg := {}
@@ -74,7 +74,7 @@ func _ready() -> void:
 	if OS.get_environment("RCGD_SHOT") != "": DirAccess.remove_absolute(ProjectSettings.globalize_path("user://rcsim.json"))
 	_load_cfg()
 	LESSONS = Lessons.list()
-	world = World.new(); add_child(world); world.build(cfg.site, cfg.qual > 0)
+	world = World.new(); add_child(world); world.build(World.SITE, cfg.qual > 0)
 	cam = Camera3D.new(); cam.near = 0.1; cam.far = 9000; cam.fov = 60; add_child(cam); cam.current = true
 	cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	synth = EngineSynth.new(); add_child(synth)
@@ -104,6 +104,7 @@ func _load_cfg() -> void:
 	for k in ["as", "map"]:
 		var d: Dictionary = DEF[k].duplicate(true); d.merge(cfg[k], true); cfg[k] = d
 	if not FileAccess.file_exists("res://data/%s.json" % cfg.plane): cfg.plane = "trainer"
+	cfg.erase("site")                                      # 場地只剩竹田實景，舊設定不再使用
 	if not cfg.sport3d: cfg.tune.erase("sport"); cfg.sport3d = true      # 特技機改成 3D 機，舊的微調倍率不再適用
 
 func save() -> void:
@@ -1257,6 +1258,7 @@ func go_home() -> void:
 	show_screen("home")
 
 func start_free() -> void:
+	world.marks.visible = false
 	game.mode = "free"; game.lesson = null; game.single = null
 	load_plane(cfg.plane)
 	ui.bAir.visible = true; ui.bReset.visible = true; ui.bReset.text = "重置"; ui.bTune.visible = fm is JsbModel
@@ -1277,12 +1279,8 @@ func open_lesson(L: Dictionary) -> void:
 	var i := LESSONS.find(L)
 	dlg("第 %d 課：%s %s" % [i + 1, L.icon, L.name], fill(L.intro), [["返回", func(): show_screen("tutList")], ["開始練習", start_lesson.bind(L), true]])
 
-# 3DGS 測試場地只給自由模式用：教學與考照的航線是照一般場地設計的
-func _need_std_site() -> void:
-	if world.splat != null: cfg.site = "zhutian"; save(); change_site()
-
 func start_lesson(L: Dictionary) -> void:
-	_need_std_site()
+	world.marks.visible = true
 	game.mode = "tut"; game.lesson = L; game.single = null
 	exam_plane(); apply_wind()
 	var s: Dictionary = L.setup
@@ -1357,7 +1355,7 @@ func open_practice(i: int) -> void:
 
 # single = null：測驗模式（全部科目連續）；single = 索引：練習模式（單一科目）
 func start_exam(single = null) -> void:
-	_need_std_site()
+	world.marks.visible = true
 	game.mode = "exam"; game.lesson = null; game.single = single
 	exam_plane(); apply_wind()
 	reset_plane(false, {"z": ITEMS[0].setup.z})
@@ -1643,12 +1641,6 @@ func close_tune() -> void:
 func menu_tick(dt: float) -> void:
 	if ui.menu.visible: ui.menu.tick(dt)
 
-func change_site() -> void:
-	world.queue_free()
-	world = World.new(); add_child(world); world.build(cfg.site, cfg.qual > 0)
-	_apply_quality()
-	if game.mode == "free": reset_plane(false)          # 換到新場地的起飛點，不要停在障礙物裡
-
 func open_menu() -> void:
 	pause(); build_menu(); ui.menu.visible = true; ui.fly.visible = false; ui.menuScroll.scroll_vertical = 0
 
@@ -1932,22 +1924,27 @@ func _settest(dir: String) -> void:
 	cfg.pad = false; pad_axes = null; save()
 	# 障礙物
 	_menu_go()
-	for site in ["std", "zhutian"]:
-		cfg.site = site; change_site(); await get_tree().process_frame; await get_tree().process_frame
-		var by := {}
-		for o in world.solids: by[o.name] = by.get(o.name, 0) + 1
-		print("    ", site, " 障礙物 ", by)
-		paused = true
-		var q := Quaternion.IDENTITY
-		_ck("跑道淨空 " + site, range(-70, 71, 2).all(func(z): return [-6.0, 0.0, 6.0].all(func(x): return world.hit_plane(Vector3(x, 0.25, z), q, fm.hard, 0.2) == "")))
-		var P: Vector3 = Vector3(52, 3, -10) if site == "std" else Vector3(62, 1.6, 16)
-		_ck("撞建築物 " + site, world.hit_plane(P, q, fm.hard, 0.2) == "建築物"); _ck("屋頂上方可飛 " + site, world.hit_plane(P + Vector3(0, 8, 0), q, fm.hard, 0.2) == "")
-		_ck("翼尖擦到風向袋桿 " + site, world.hit_plane(Vector3(-13.45, 2, -30), q, fm.hard, 0.2) == "桿子"); _ck("離桿子 1 公尺不算 " + site, world.hit_plane(Vector3(-12.3, 2, -30), q, fm.hard, 0.2) == "")
-	# 真的飛過去撞機棚
-	paused = false; cfg.site = "std"; change_site(); reset_plane(true, {"x": 52.0, "y": 4.0, "z": 25.0}); cfg.cam = 0; set_cam(0)
+	paused = true; var q := Quaternion.IDENTITY
+	_ck("跑道淨空", range(-70, 71, 2).all(func(z): return [-6.0, 0.0, 6.0].all(func(x): return world.hit_plane(Vector3(x, 0.25, z), q, fm.hard, 0.2) == "")))
+	# 五邊航線（30 m）和進場下滑道都不能有東西擋住
+	var way := []
+	for z in range(-160, 151, 3): way.append(Vector3(0, 30, z)); way.append(Vector3(-100, 30, z))
+	for x in range(-100, 1, 3): way.append(Vector3(x, 30, -160)); way.append(Vector3(x, 30, 150))
+	for i in 24: way.append(Vector3(Exam.C8.x + 80.0 * cos(i * TAU / 24), 30, Exam.C8.z + 80.0 * sin(i * TAU / 24)))
+	for z in range(45, 200, 3): way.append(Vector3(0, 1.0 + (z - 45) * 0.12, z))
+	_ck("考照航線淨空", way.all(func(p): return world.hit_plane(p, q, fm.hard, 0.2) == ""))
+	# 找一個掃描到的障礙物，真的飛過去撞
+	var v: Voxels = world.vox; var tgt := Vector3.INF
+	var lay := v.nx * v.nz                                     # 至少再往上兩格都有東西，飛機飄高一點也撞得到
+	for i in v.d.size() - 2 * lay:
+		if v.d[i] == 0 or v.d[i + lay] == 0 or v.d[i + 2 * lay] == 0: continue
+		var hc := v.o + Vector3(i % v.nx + 0.5, i / (v.nx * v.nz) + 0.5, (i / v.nx) % v.nz + 0.5) * v.cell
+		if hc.y > 3.0 and hc.y < 6.0 and absf(hc.x) < 120.0 and absf(hc.z) < 120.0 and range(3, 26).all(func(k): return world.hit_plane(hc + Vector3(0, 0, k), q, fm.hard, 0.2) == "" and Terrain.height(hc.x, hc.z + k) < hc.y - 1.5): tgt = hc; break
+	_ck("找得到障礙物", tgt != Vector3.INF)
+	paused = false; reset_plane(true, {"x": tgt.x, "y": tgt.y + 0.4, "z": tgt.z + 22.0}); cfg.cam = 0; set_cam(0)
 	var t1 := now_t
 	while not fm.crashed and now_t - t1 < 5.0: await get_tree().process_frame
-	_ck("飛向機棚會墜機（%s）" % fm.crash_info, fm.crash_info.contains("建築物"))
+	_ck("飛向障礙物會墜機（%s）" % fm.crash_info, fm.crash_info.contains("障礙物") or fm.crash_info.contains("樹"))
 	if dir != "-": await _shot(dir, "set_crash")
 	var us := Time.get_ticks_usec()
 	for i in 2000: world.hit_plane(Vector3(i * 0.2, 5, 10), Quaternion.IDENTITY, fm.hard, 0.2)
@@ -2005,7 +2002,7 @@ func _autotest(dir: String) -> void:
 		for dd in debris: if dd.get("body", false): print("  碎片高度 %.2f 速度 %.2f" % [dd.n.position.y, dd.n.linear_velocity.length()])
 		get_tree().quit(); return
 	if OS.get_environment("RCGD_SPLAT") != "":
-		cfg.site = OS.get_environment("RCGD_SPLAT"); change_site(); cfg.wind = 0; apply_wind()
+		cfg.wind = 0; apply_wind()
 		start_free(); set_cam(1); print("3DGS：", world.splat.n if world.splat else 0, " 片，排序 ", world.splat.sort_ms if world.splat else 0.0, " ms")
 		await get_tree().create_timer(1.0).timeout; paused = true; await _shot(dir, "s_ground")
 		for v in [["s_air", {"x": 0.0, "y": 12.0, "z": 30.0}], ["s_high", {"x": 40.0, "y": 30.0, "z": 90.0, "heading": 0.6}], ["s_far", {"x": 60.0, "y": 25.0, "z": 60.0, "heading": 0.9}]]:
@@ -2013,7 +2010,7 @@ func _autotest(dir: String) -> void:
 			paused = false; set_cam(1); await get_tree().create_timer(0.2).timeout; paused = true; await _shot(dir, v[0] + "_gnd")
 		if world.splat: print("排序 ", world.splat.sort_ms, " ms")
 		paused = false; open_menu(); await _shot(dir, "s_menu")
-		start_lesson(LESSONS[0]); print("教學場地：", cfg.site)
+		start_lesson(LESSONS[0]); await get_tree().create_timer(0.6).timeout; await _shot(dir, "s_lesson"); start_exam(0); await get_tree().create_timer(1.0).timeout; await _shot(dir, "s_exam"); start_exam(2); await get_tree().create_timer(3.0).timeout; await _shot(dir, "s_pattern"); print("標線 ", world.marks.visible)
 		get_tree().quit(); return
 	if OS.get_environment("RCGD_SET") != "": await _settest(dir); get_tree().quit(); return
 	if OS.get_environment("RCGD_QUICK") != "":

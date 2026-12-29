@@ -75,6 +75,7 @@ var n := 0
 var _mat: ShaderMaterial
 var _tex: ImageTexture
 var _task := -1
+static var _busy := false      # 一次只排一個：大小窗同時排會佔滿背景執行緒
 var _out: PackedByteArray
 var _at := Vector3(1e9, 0, 0)
 var _w := 1024
@@ -127,17 +128,18 @@ func tick(c: Vector3) -> void:
 	if _mat == null: return
 	if _task >= 0:
 		if not WorkerThreadPool.is_task_completed(_task): return
-		WorkerThreadPool.wait_for_task_completion(_task); _task = -1
-		_apply()
+		WorkerThreadPool.wait_for_task_completion(_task); _task = -1; _busy = false
+		_apply(); return                     # 讓另一個窗有機會排
 	if _tex == null: _sort(c); _apply(); _at = c; return       # 第一次直接排好，避免閃一下
-	if c.distance_to(_at) > 0.6:
-		_at = c; _task = WorkerThreadPool.add_task(_sort.bind(c), false, "splat sort")
+	if c.distance_to(_at) > 0.6 and not _busy:
+		_at = c; _busy = true; _task = WorkerThreadPool.add_task(_sort.bind(c), false, "splat sort")
 
 func _apply() -> void:
 	var im := Image.create_from_data(_w, _h, false, Image.FORMAT_RF, _out)
 	if _tex == null: _tex = ImageTexture.create_from_image(im); _mat.set_shader_parameter("t_idx", _tex); _mat.set_shader_parameter("count", n)
 	else: _tex.update(im)
 
+# 子工作要用高優先：低優先名額很少（8 核只有 2 個），會被等待中的 _sort 自己佔滿而卡死
 # 分塊並行算距離與寫回順序；中間的排序用內建（C++）
 const CH := 6
 var _keys: Array = []
@@ -158,11 +160,11 @@ func _out_part(q: int) -> void:
 func _sort(c: Vector3) -> void:
 	var t0 := Time.get_ticks_usec()
 	_keys = []; _keys.resize(CH); _res = []; _res.resize(CH)
-	WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(_key_part.bind(c), CH))
+	WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(_key_part.bind(c), CH, -1, true))
 	_all = PackedInt64Array()
 	for k in _keys: _all.append_array(k)
 	_keys = []; _all.sort()
-	WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(_out_part, CH))
+	WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(_out_part, CH, -1, true))
 	var o := PackedFloat32Array()
 	for k in _res: o.append_array(k)
 	_res = []; _all = PackedInt64Array(); o.resize(_w * _h)
@@ -170,4 +172,4 @@ func _sort(c: Vector3) -> void:
 	sort_ms = (Time.get_ticks_usec() - t0) / 1000.0
 
 func _exit_tree() -> void:
-	if _task >= 0: WorkerThreadPool.wait_for_task_completion(_task); _task = -1
+	if _task >= 0: WorkerThreadPool.wait_for_task_completion(_task); _task = -1; _busy = false

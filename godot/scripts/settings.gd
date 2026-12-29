@@ -199,10 +199,6 @@ func _tab_fly() -> void:
 		if JsbModel.available(): bs.append(K.btn(row, "參數微調" if ph else "飛行參數微調", app.open_tune, 14, 40))
 		for b in bs: b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	g = _group()
-	var sites := [["zhutian", "竹田飛行場", "依空拍圖概略重建：水泥跑道、直升機坪、停車場、河道。"], ["std", "標準練習場", "柏油跑道、機棚、池塘。"]]
-	if not lock: sites.append(["zhutian3d", "竹田 3DGS" if ph else "竹田實景（3DGS）", "2026/12/25 空拍掃描的竹田飛行場，真實比例與地形，只能用在自由模式。"])
-	if not lock: sites.append(["tower", "水塔 3DGS" if ph else "水塔賽道（3DGS）", "大鵬灣空拍掃描的真實場景，只能用在自由模式。"])
-	_seg(g, "場地", sites, c.site, func(x): c.site = x; app.change_site())
 	_seg(g, "飛行模式", [["stab", "水平自穩", "放開搖桿會自動改平，坡度最多 50°、俯仰最多 30°。"], ["manual", "全手動", "搖桿直接控制舵面，不會自動改平。練考照建議用這個。"]], c.fmode, _put("fmode"))
 	_seg(g, "視角", [[1, "地面目視"], [0, "第三人稱"], [2, "第一人稱"]], c.cam, func(x): app.set_cam(x))
 	if int(c.cam) == 1: _seg(g, "下方小窗", [[1, "第三人稱"], [2, "第一人稱"], [0, "關"]], c.pip, func(x): c.pip = x; app.set_cam(1))

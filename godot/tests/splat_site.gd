@@ -25,7 +25,4 @@ func _init() -> void:
 	# 從一個障礙物方塊的兩側穿過去，要撞得到
 	var i := w.vox.d.find(2); var c := w.vox.o + Vector3(i % w.vox.nx + 0.5, i / (w.vox.nx * w.vox.nz) + 0.5, (i / w.vox.nx) % w.vox.nz + 0.5) * w.vox.cell
 	ok("機翼掃到障礙物", w.vox.line(c + Vector3(-4, 0, 0), c + Vector3(4, 0, 0)) != "")
-	w.free()
-	w = World.new(); root.add_child(w); w.build("std", true)
-	ok("換回一般場地", w.vox == null and Terrain.hf_n == 0 and Terrain.height(0, 0) == 0.0)
 	print("RESULT bad=%d" % bad); quit()
