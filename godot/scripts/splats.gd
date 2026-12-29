@@ -134,6 +134,12 @@ func tick(c: Vector3) -> void:
 	if c.distance_to(_at) > 0.6 and not _busy:
 		_at = c; _busy = true; _task = WorkerThreadPool.add_task(_sort.bind(c), false, "splat sort")
 
+# 鏡頭跳到別的地方：馬上排好，不要閃一下亂的畫面
+func jump(c: Vector3) -> void:
+	if _mat == null or c.distance_to(_at) < 0.6: return
+	if _task >= 0: WorkerThreadPool.wait_for_task_completion(_task); _task = -1; _busy = false
+	_sort(c); _apply(); _at = c
+
 func _apply() -> void:
 	var im := Image.create_from_data(_w, _h, false, Image.FORMAT_RF, _out)
 	if _tex == null: _tex = ImageTexture.create_from_image(im); _mat.set_shader_parameter("t_idx", _tex); _mat.set_shader_parameter("count", n)

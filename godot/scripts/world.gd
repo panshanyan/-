@@ -62,12 +62,17 @@ func build(site_key: String, hi: bool) -> void:
 	sun = DirectionalLight3D.new(); sun.name = "Sun"
 	sun.light_color = Color("fff1d6"); sun.light_energy = _ev("SUN", 1.05)
 	sun.look_at_from_position(Vector3.ZERO, -SUN_DIR.normalized(), Vector3.UP)
-	sun.shadow_enabled = hi; sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 60.0; sun.shadow_bias = 0.015; sun.shadow_normal_bias = 0.8; sun.shadow_blur = 1.0
+	sun.shadow_enabled = hi; sun.shadow_blur = 1.0; sun_near(false)
 	sun.directional_shadow_blend_splits = true
 	add_child(sun)
 	_build_splat(hi)
 	_build_marks()
+
+# 選飛機頁只照顧眼前一架：單段陰影、短距離，機身上才不會有雜點
+func sun_near(on: bool) -> void:
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL if on else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = 9.0 if on else 60.0
+	sun.shadow_bias = 0.05 if on else 0.015; sun.shadow_normal_bias = 1.5 if on else 0.8
 
 # 3DGS 場地：真實掃描的場景＋外圍用公式地形補滿
 func _build_splat(hi: bool) -> void:

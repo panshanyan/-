@@ -1,4 +1,4 @@
-# 選飛機的機庫：真正的 3D 飛機放在停機坪上，可拖曳旋轉、左右切換，下方是每架的縮圖（和網頁版 hangar.js 相同）
+# 選飛機：飛機停在竹田飛行場實景裡（360 全景拍攝點的正下方），可拖曳環繞、左右切換，下方是每架的縮圖
 class_name Hangar
 extends Control
 
@@ -7,12 +7,11 @@ var vp: SubViewport
 var cam: Camera3D
 var holder: Node3D
 var model: PlaneModel
-var key_l: DirectionalLight3D
 var soft: MeshInstance3D
 var cur := ""
 var cat := "all"
 var yaw := 0.7
-var pitch := 0.2
+var pitch := PITCH
 var vel := 0.0
 var idle := 99.0
 var t := 0.0
@@ -22,81 +21,60 @@ var cb := {}
 var ui := {}
 var is_open := false
 
-const HG_SKY := """
-shader_type sky;
-void sky() {
-	float h = EYEDIR.y;
-	vec3 c = mix(vec3(.93,.62,.36), vec3(.36,.50,.62), smoothstep(-.02,.16,h));
-	c = mix(c, vec3(.05,.13,.27), smoothstep(.10,.55,h));
-	c = mix(vec3(.20,.24,.28), c, smoothstep(-.03,.0,h));
-	COLOR = pow(c, vec3(2.2)) * 1.25;
+# 360 全景的拍攝點（照片 GPS 用 12/28 影片的逐格 GPS 與相機定位對到模擬器座標，誤差約 0.3 m；離地 2.9 m）
+const PANO := Vector3(7.0, 3.1, -45.2)
+const L_HANGAR := 32
+const PITCH := 0.17                       # 預設仰角：看得到跑道盡頭與遠山
+const SHADOW := """
+shader_type spatial;
+render_mode blend_mul, ambient_light_disabled, specular_disabled, fog_disabled, depth_draw_never;
+uniform vec2 half_size = vec2(0.6, 0.5);
+varying vec2 p;
+void vertex() { p = VERTEX.xz; }
+void fragment() { ALBEDO = vec3(1.0); }
+void light() {
+	float r = length(p);
+	float contact = 0.45 * smoothstep(1.0, 0.0, length(p / half_size));
+	float sun = 0.6 * (1.0 - ATTENUATION) * smoothstep(4.0, 2.5, r);
+	DIFFUSE_LIGHT = vec3((1.0 - contact) * (1.0 - sun));
 }
 """
+var base := Vector3.ZERO                 # 飛機停放點：拍攝點正下方的地面
+var marks_on := false
 
 func build(a) -> void:
 	app = a
 	K.full(self); mouse_filter = Control.MOUSE_FILTER_IGNORE; visible = false
-	# 3D：獨立的小世界
-	# 3D 畫面用螢幕真實像素來畫（不跟著 780×360 的版面基準放大），展示時固定用完整模型
-	vp = SubViewport.new(); vp.own_world_3d = true; vp.msaa_3d = Viewport.MSAA_4X; vp.positional_shadow_atlas_size = 0
+	# 3D：和飛行畫面共用同一個場景（不多佔記憶體），用螢幕真實像素來畫，飛機固定用完整模型
+	vp = SubViewport.new(); vp.world_3d = app.get_viewport().world_3d; vp.positional_shadow_atlas_size = 0
 	vp.mesh_lod_threshold = 0.0; vp.anisotropic_filtering_level = Viewport.ANISOTROPY_16X
+	vp.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(vp)
 	var tr := TextureRect.new(); tr.texture = vp.get_texture(); tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; tr.stretch_mode = TextureRect.STRETCH_SCALE
 	K.full(tr); tr.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(tr)
-	var env := Environment.new()
-	var sm := ShaderMaterial.new(); var sh := Shader.new(); sh.code = HG_SKY; sm.shader = sh
-	var sky := Sky.new(); sky.sky_material = sm; sky.radiance_size = Sky.RADIANCE_SIZE_256
-	env.background_mode = Environment.BG_SKY; env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR; env.ambient_light_color = Color(0.72, 0.74, 0.8); env.ambient_light_energy = 0.55
-	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES; env.tonemap_exposure = 1.05; env.tonemap_white = 6.0
-	env.fog_enabled = true; env.fog_mode = Environment.FOG_MODE_DEPTH; env.fog_light_color = Color("3d5670")
-	env.fog_depth_begin = 7.0; env.fog_depth_end = 17.0; env.fog_sky_affect = 0.0
-	var we := WorldEnvironment.new(); we.environment = env; vp.add_child(we)
-	# 水泥地：一格 1 m，細線切成 50 cm
-	var im := Image.create(512, 512, false, Image.FORMAT_RGB8); im.fill(Color("747d85"))
-	var rs := 3
-	for i in 5000:
-		rs = (rs * 16807) % 2147483647; var x := float(rs) / 2147483647.0 * 512
-		rs = (rs * 16807) % 2147483647; var v := 95 + float(rs) / 2147483647.0 * 60
-		rs = (rs * 16807) % 2147483647; var y := float(rs) / 2147483647.0 * 512
-		var c := Color8(int(v), int(v) + 5, int(v) + 10).lerp(Color("747d85"), 0.65)
-		im.fill_rect(Rect2i(int(x), int(y), 3, 2), c)
-	var dark := Color("747d85").lerp(Color8(25, 32, 40), 0.75)
-	im.fill_rect(Rect2i(0, 0, 512, 3), dark); im.fill_rect(Rect2i(0, 509, 512, 3), dark)
-	im.fill_rect(Rect2i(0, 0, 3, 512), dark); im.fill_rect(Rect2i(509, 0, 3, 512), dark)
-	var lite := Color("747d85").lerp(Color8(230, 236, 240), 0.22)
-	im.fill_rect(Rect2i(255, 0, 2, 512), lite); im.fill_rect(Rect2i(0, 255, 512, 2), lite)
-	im.generate_mipmaps()
-	var fm := StandardMaterial3D.new(); fm.albedo_texture = ImageTexture.create_from_image(im); fm.roughness = 0.75; fm.metallic = 0.05
-	fm.uv1_scale = Vector3(36, 36, 1); fm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	var floor_m := MeshInstance3D.new(); var pm := PlaneMesh.new(); pm.size = Vector2(36, 36); floor_m.mesh = pm; floor_m.material_override = fm
-	vp.add_child(floor_m)
-	key_l = DirectionalLight3D.new(); key_l.light_color = Color("ffd9b0"); key_l.light_energy = 1.7
-	key_l.look_at_from_position(Vector3(-3, 3.4, -2.4), Vector3.ZERO, Vector3.UP)
-	key_l.shadow_enabled = true; key_l.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL; key_l.directional_shadow_max_distance = 12.0
-	key_l.shadow_bias = 0.01; key_l.shadow_normal_bias = 0.6; key_l.shadow_blur = 1.2; key_l.directional_shadow_max_distance = 8.0
-	vp.add_child(key_l)
-	var fill := DirectionalLight3D.new(); fill.light_color = Color("9cc4ff"); fill.light_energy = 0.5
-	fill.look_at_from_position(Vector3(3, 2, 2.5), Vector3.ZERO, Vector3.UP); vp.add_child(fill)
-	# 低畫質沒有即時陰影時，用柔邊貼圖墊在機腹下
-	var g := Gradient.new(); g.set_color(0, Color(0, 0, 0, 0.55)); g.set_color(1, Color(0, 0, 0, 0))
-	var gt := GradientTexture2D.new(); gt.gradient = g; gt.fill = GradientTexture2D.FILL_RADIAL; gt.fill_from = Vector2(0.5, 0.5); gt.fill_to = Vector2(1, 0.5)
-	var sm2 := StandardMaterial3D.new(); sm2.albedo_texture = gt; sm2.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; sm2.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	soft = MeshInstance3D.new(); var qm := PlaneMesh.new(); qm.size = Vector2(1, 1); soft.mesh = qm; soft.material_override = sm2; soft.position.y = 0.003
-	vp.add_child(soft)
-	holder = Node3D.new(); vp.add_child(holder)
-	cam = Camera3D.new(); cam.fov = 30; cam.near = 0.05; cam.far = 60; cam.projection = Camera3D.PROJECTION_FRUSTUM
+	base = Vector3(PANO.x, Terrain.height(PANO.x, PANO.z) + 0.01, PANO.z)
+	# 實景地面不受光：另外鋪一片「相乘」的影子（太陽投影＋機腹下的柔影；低畫質只有柔影），邊緣淡出
+	var hm := ShaderMaterial.new(); var hs := Shader.new(); hs.code = SHADOW; hm.shader = hs
+	soft = MeshInstance3D.new(); var qm := PlaneMesh.new(); qm.size = Vector2(8, 8); soft.mesh = qm; soft.material_override = hm
+	soft.position = base + Vector3(0, 0.004, 0); soft.layers = L_HANGAR; soft.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; vp.add_child(soft)
+	holder = Node3D.new(); holder.position = base; vp.add_child(holder)
+	cam = Camera3D.new(); cam.fov = 42; cam.near = 0.05; cam.far = 9000; cam.cull_mask = 1 | World.L_SPLAT | L_HANGAR; cam.projection = Camera3D.PROJECTION_FRUSTUM
 	vp.add_child(cam)
 	_build_ui()
 
 func _build_ui() -> void:
 	var L := 22.0
+	# 實景很亮：左右與上方壓暗，白字才清楚
+	for e in [[Vector2(0, 0), Vector2(1, 0), 0.0, 0.42, 0.0, 1.0, 0.62], [Vector2(1, 0), Vector2(0, 0), 0.70, 1.0, 0.0, 1.0, 0.55], [Vector2(0, 1), Vector2(0, 0), 0.0, 1.0, 0.60, 1.0, 0.5]]:
+		var gr := Gradient.new(); gr.set_color(0, Color(0.03, 0.05, 0.08, e[6])); gr.set_color(1, Color(0.03, 0.05, 0.08, 0)); gr.interpolation_mode = Gradient.GRADIENT_INTERPOLATE_CUBIC
+		var gx := GradientTexture2D.new(); gx.gradient = gr; gx.fill_from = e[0]; gx.fill_to = e[1]
+		var sc := TextureRect.new(); sc.texture = gx; sc.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; sc.stretch_mode = TextureRect.STRETCH_SCALE; sc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(sc); sc.anchor_left = e[2]; sc.anchor_right = e[3]; sc.anchor_top = e[4]; sc.anchor_bottom = e[5]
 	var top := Control.new(); K.full(top); top.mouse_filter = Control.MOUSE_FILTER_IGNORE; add_child(top)
 	var back := K.lbl(null, "‹ 返回", 17 if K.phone else 15); back.modulate.a = 0.85; back.custom_minimum_size = Vector2(60, 40); back.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	top.add_child(back); K.place(back, Vector2(0, 0), Vector2(L, 8), Vector2(70, 40)); ui.back = back; K.tap(back, func(): close(cb.get("onBack")))
-	var tip := K.lbl(top, "拖曳可以轉動飛機　地上每格 50 公分", 12); tip.modulate.a = 0.65
+	var tip := K.lbl(top, "拖曳可以繞著飛機看　竹田飛行場實景", 12); tip.modulate.a = 0.65
 	tip.visible = not K.phone
 	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; K.place(tip, Vector2(1, 0), Vector2(-L - 300, 18), Vector2(300, 20))
 	# 左側資訊
@@ -250,13 +228,13 @@ func _load(k: String) -> void:
 	if G.get("ty") != null: rp = atan2(G.ty + gh, G.nz - G.z)
 	model.rotation.x = rp
 	model.position.y = gh * cos(rp) - (G.z * sin(rp) if rp != 0.0 else 0.0)
-	holder.add_child(model)
-	soft.scale = Vector3(s.span * 1.05, 1, s.length * 1.1)
+	model.set_layer(L_HANGAR); holder.add_child(model)
+	soft.material_override.set_shader_parameter("half_size", Vector2(s.span, s.length) * 0.55)
 
 func pick(k: String, dir := 1) -> void:
 	if k == cur: return
 	cur = k; _load(k)
-	slide = -signf(dir if dir != 0 else 1); yaw = 0.7; pitch = 0.2; vel = 0.0; idle = 99.0
+	slide = -signf(dir if dir != 0 else 1); yaw = 0.7; pitch = PITCH; vel = 0.0; idle = 99.0
 	_ui()
 	for b in ui.strip.get_children():
 		if b.get_meta("k") == k:
@@ -271,16 +249,25 @@ func step(d: int) -> void:
 	pick(L[posmod(i + d, L.size())].key, d)
 
 func show_hangar(o: Dictionary) -> void:
-	cb = o; ui.go.text = o.go; slide = 0.0; yaw = 0.7; pitch = 0.2; idle = 99.0
+	cb = o; ui.go.text = o.go; slide = 0.0; yaw = 0.7; pitch = PITCH; idle = 99.0
 	var want: String = app.cfg.plane
 	if cat != "all" and _info(want).cat != cat: cat = "all"
 	cur = ""; _strip(); pick(want)
 	visible = true; is_open = true
-	key_l.shadow_enabled = app.cfg.qual > 0; soft.visible = app.cfg.qual == 0
+	var mv: Viewport = app.get_viewport()
+	vp.msaa_3d = mv.msaa_3d; vp.scaling_3d_scale = mv.scaling_3d_scale          # 和飛行時同樣的負擔
+	marks_on = app.world.marks.visible; app.world.marks.visible = false
+	app.world.sun_near(true)
+	mv.disable_3d = true                                   # 後面的飛行畫面先不畫
+	_fit_vp(); _aim()
+	if app.world.splat: app.world.splat.jump(cam.global_position)
 	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 
 func close(fn) -> void:
 	is_open = false; visible = false
+	app.world.sun_near(false)
+	app.get_viewport().disable_3d = false; app.world.marks.visible = marks_on
+	if app.world.splat: app.world.splat.jump(app.cam.global_position)
 	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	if model: model.queue_free(); model = null
 	cur = ""
@@ -311,15 +298,17 @@ func _process(dt: float) -> void:
 	var s: Dictionary = app.spec_of(cur)
 	var sw: float = s.swing.max if s.get("swing") else 0.0
 	model.update({"ail": sin(t * 1.1) * 0.6, "ele": sin(t * 0.8) * 0.5, "rud": sin(t * 0.6) * 0.6, "sweep": (0.5 - 0.5 * cos(t * 0.5)) * sw}, 1.2, dt)   # 舵面緩慢動作、槳慢轉
-	var W := size.x; var H := size.y
-	_frame(s, W / H, 0.27, 0.77, 0.10, 0.76)
+	_aim()
+	if app.world.splat: app.world.splat.tick(cam.global_position)
+
+func _aim() -> void: _frame(app.spec_of(cur), size.x / maxf(size.y, 1.0), 0.27, 0.77, 0.10, 0.76)
 
 func _frame(s: Dictionary, aspect: float, x0: float, x1: float, y0: float, y1: float) -> void:
 	var w: float = max(Vector2(s.span, s.length).length() * 0.86, s.length * 1.2)
 	var tv := tan(deg_to_rad(cam.fov) / 2); var th := tv * aspect
 	var d: float = max(w / (2 * th * (x1 - x0)), (s.length * 0.5 + 0.28) / (2 * tv * (y1 - y0)))
-	cam.position = Vector3(sin(yaw) * cos(pitch) * d, sin(pitch) * d + 0.16, -cos(yaw) * cos(pitch) * d)
-	cam.look_at(Vector3(0, s.span * 0.07, 0), Vector3.UP)
+	cam.position = base + Vector3(sin(yaw) * cos(pitch) * d, sin(pitch) * d + 0.16, -cos(yaw) * cos(pitch) * d)
+	cam.look_at(base + Vector3(0, s.span * 0.07, 0), Vector3.UP)
 	var hn := 2.0 * cam.near * tv
 	cam.size = hn
 	var cx := (x0 + x1) / 2; var cy := (y0 + y1) / 2

@@ -1946,6 +1946,15 @@ func _settest(dir: String) -> void:
 	while not fm.crashed and now_t - t1 < 5.0: await get_tree().process_frame
 	_ck("飛向障礙物會墜機（%s）" % fm.crash_info, fm.crash_info.contains("障礙物") or fm.crash_info.contains("樹"))
 	if dir != "-": await _shot(dir, "set_crash")
+	# 選飛機頁：用竹田實景，飛機在 360 拍攝點正下方，關閉後飛行畫面要恢復
+	go_home(); open_hangar("home"); for i in 3: await get_tree().process_frame
+	_ck("選飛機頁在實景裡", hangar.vp.world_3d == get_viewport().world_3d and get_viewport().disable_3d and Vector2(hangar.holder.global_position.x - Hangar.PANO.x, hangar.holder.global_position.z - Hangar.PANO.z).length() < 0.01)
+	var clear := true
+	for pl in planes:
+		hangar.pick(pl.key)
+		for i in 24: hangar.yaw = i * TAU / 24; hangar._aim(); clear = clear and world.vox.at(hangar.cam.position) == 0 and hangar.cam.position.y > Terrain.height(hangar.cam.position.x, hangar.cam.position.z) + 0.1
+	_ck("繞一圈鏡頭不會撞進東西", clear)
+	hangar.back(); _ck("關閉後恢復", not get_viewport().disable_3d and not hangar.is_open); start_free()
 	var us := Time.get_ticks_usec()
 	for i in 2000: world.hit_plane(Vector3(i * 0.2, 5, 10), Quaternion.IDENTITY, fm.hard, 0.2)
 	print("    碰撞檢查 %.1f 微秒／次" % ((Time.get_ticks_usec() - us) / 2000.0))
@@ -2000,6 +2009,18 @@ func _autotest(dir: String) -> void:
 		fm.q = Quaternion(Vector3(1, 0, 0), -0.8); fm.vel = fm.q * Vector3(0, 0, -14)
 		await get_tree().create_timer(1.6).timeout; await _shot(dir, "t_crash"); print("墜機 ", fm.crash_info, " 碎片 ", debris.size())
 		for dd in debris: if dd.get("body", false): print("  碎片高度 %.2f 速度 %.2f" % [dd.n.position.y, dd.n.linear_velocity.length()])
+		get_tree().quit(); return
+	if OS.get_environment("RCGD_THUMBS") != "":
+		# 重拍選飛機頁的縮圖（528×248，再縮小一半放進 textures/thumbs）
+		cfg.qual = 1; _apply_quality(); open_hangar("home"); hangar.set_process(false); hangar.vp.size = Vector2i(528, 248); hangar.vp.scaling_3d_scale = 1.0
+		var jobs := []
+		for p in planes: if p.key != "trainer": jobs.append([p.key, p.key, 0])
+		for i in paints.size(): jobs.append(["trainer", "trainer_%d" % i, i])
+		for j in jobs:
+			cfg.paint = paints[j[2]].key; hangar.cur = ""; hangar.pick(j[0]); hangar.slide = 0.0
+			hangar._frame(spec_of(j[0]), 528.0 / 248.0, 0.08, 0.92, 0.12, 0.92); world.splat.jump(hangar.cam.global_position)
+			for k in 3: await get_tree().process_frame
+			hangar.vp.get_texture().get_image().save_png("%s/%s.png" % [dir, j[1]]); print("thumb ", j[1])
 		get_tree().quit(); return
 	if OS.get_environment("RCGD_SPLAT") != "":
 		cfg.wind = 0; apply_wind()
