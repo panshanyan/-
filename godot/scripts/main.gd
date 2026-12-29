@@ -11,7 +11,7 @@ const L_GUIDE := 4
 
 var DEF := {"ctrl": "stick", "assistLvl": 70, "assist": true, "as": {"route": true, "stall": true, "coord": true, "roll": true, "reverse": false, "marker": true},
 	"paint": "yellow", "plane": "trainer", "mode": 2, "rate": 80, "expo": 30, "wind": 2, "gust": 30, "qual": 1, "vol": 50, "cam": 1, "pip": 1,
-	"wdir": 0, "fps": 0, "showFps": false, "stickSz": 100, "stickA": 100,
+	"wdir": 0, "fps": 0, "autoq": true, "perf1": false, "showFps": false, "stickSz": 100, "stickA": 100,
 	"pad": false, "map": {"ail": [0, false], "ele": [1, true], "thr": [2, true], "rud": [3, false], "mode": [-1, false]}, "fmode": "stab", "done": {}, "practice": {}, "tune": {}, "sport3d": false}
 var cfg := {}
 var planes: Array = []
@@ -105,6 +105,11 @@ func _load_cfg() -> void:
 		var d: Dictionary = DEF[k].duplicate(true); d.merge(cfg[k], true); cfg[k] = d
 	if not FileAccess.file_exists("res://data/%s.json" % cfg.plane): cfg.plane = "trainer"
 	cfg.erase("site")                                      # 場地只剩竹田實景，舊設定不再使用
+	if not cfg.perf1:                                       # 手機第一次用新版：改成較順的預設（120 Hz 全速會發燙降速）
+		cfg.perf1 = true
+		if not desktop:
+			if int(cfg.fps) == 0: cfg.fps = 60
+			if int(cfg.qual) == 1: cfg.qual = 2
 	if not cfg.sport3d: cfg.tune.erase("sport"); cfg.sport3d = true      # 特技機改成 3D 機，舊的微調倍率不再適用
 
 func save() -> void:
@@ -128,8 +133,7 @@ func paint_hex() -> String:
 func _apply_quality() -> void:
 	# qual：0 省電、2 平衡、1 高
 	var hi: bool = cfg.qual > 0; var mid: bool = int(cfg.qual) == 2
-	get_viewport().msaa_3d = Viewport.MSAA_DISABLED if not hi else (Viewport.MSAA_2X if mid else Viewport.MSAA_4X)
-	get_viewport().scaling_3d_scale = 0.8 if not hi else (0.85 if mid else 1.0)
+	get_viewport().msaa_3d = Viewport.MSAA_DISABLED if not hi else (Viewport.MSAA_2X if mid or not desktop else Viewport.MSAA_4X)
 	get_viewport().mesh_lod_threshold = 2.0 if not hi else (1.0 if mid else 0.5)              # 高畫質：遠一點才換簡化模型
 	get_viewport().anisotropic_filtering_level = Viewport.ANISOTROPY_4X if not hi else (Viewport.ANISOTROPY_8X if mid else Viewport.ANISOTROPY_16X)
 	RenderingServer.directional_shadow_atlas_set_size(2048 if not hi or mid else 4096, true)
@@ -137,7 +141,45 @@ func _apply_quality() -> void:
 	Engine.max_fps = int(cfg.fps)
 	if pip_vp:
 		pip_vp.mesh_lod_threshold = 1.0 if hi and not mid else 2.0
-		pip_vp.msaa_3d = Viewport.MSAA_4X if hi and not mid else Viewport.MSAA_2X
+		pip_vp.msaa_3d = Viewport.MSAA_4X if hi and not mid and desktop else Viewport.MSAA_2X
+	if perf.q != int(cfg.qual): perf = {"q": int(cfg.qual), "lv": 0, "best": 0, "t": 0.0, "n": 0, "slow": 0, "fast": 0, "up": 99}
+	_apply_perf()
+
+# ---------- 自動維持順暢：幀率不夠就逐級降低 3D 解析度與場景密度，穩定一陣子再試著調回 ----------
+const PERF_RES := [1.0, 0.92, 0.84, 0.76, 0.68, 0.6]
+const PERF_PX := [1.0, 1.2, 1.5, 1.9, 2.4, 3.0]
+var perf := {"q": -1, "lv": 0}
+
+func _apply_perf() -> void:
+	var lv: int = perf.lv if cfg.autoq else 0
+	var q := int(cfg.qual)
+	var rs: float = {0: 0.75, 2: 0.85, 1: 1.0}[q] * PERF_RES[lv]
+	if not is_equal_approx(get_viewport().scaling_3d_scale, rs): get_viewport().scaling_3d_scale = rs
+	if hangar: hangar.vp.scaling_3d_scale = rs
+	var cap: int = ({0: 250000, 2: 500000, 1: 900000} if desktop else {0: 140000, 2: 230000, 1: 400000})[q]
+	var px: float = ({0: 1.2, 2: 0.9, 1: 0.7} if desktop else {0: 1.8, 2: 1.2, 1: 0.9})[q] * PERF_PX[lv]
+	if world.splat: world.splat.set_detail(cap, px)
+	if world.splat_pip: world.splat_pip.set_detail(cap / 3, px * 2.2)          # 小窗只有四分之一大
+
+func perf_tick(dt: float) -> void:
+	if not cfg.autoq or dt > 0.5: return                    # 載入時的停頓不算
+	perf.t += dt; perf.n += 1
+	if perf.t < 1.0: return
+	var fps: float = perf.n / perf.t; perf.t = 0.0; perf.n = 0
+	var hz := DisplayServer.screen_get_refresh_rate()
+	var want: float = minf(60.0, hz if hz > 0.0 else 60.0)
+	if int(cfg.fps) > 0: want = minf(want, cfg.fps)
+	perf_step(fps / want)
+
+func perf_step(r: float) -> void:
+	perf.up += 1
+	perf.slow = perf.slow + 1 if r < 0.9 else 0
+	perf.fast = perf.fast + 1 if r > 0.96 else 0
+	if perf.slow >= 2 and perf.lv < PERF_RES.size() - 1:
+		if perf.up < 15: perf.best = perf.lv + 1            # 剛調回就又卡：以後不再試這一級
+		perf.lv += 1; perf.slow = 0; perf.fast = 0; _apply_perf()
+	elif perf.fast >= 20 and perf.lv > perf.best:
+		perf.lv -= 1; perf.fast = 0; perf.up = 0; _apply_perf()
 
 # 設定整批改變（還原預設值）後，全部重新套用
 func apply_settings() -> void:
@@ -428,10 +470,11 @@ func _process(dt: float) -> void:
 	menu_tick(dt)
 	upd_tick(dt)
 	_fling_tick(dt)
-	if hangar.is_open: return
+	if hangar.is_open: perf_tick(dt); return
 	if paused or game.mode == null:
 		synth.g = 0.0
 		return
+	perf_tick(dt)
 	read_input(min(dt, 0.05))
 	if game.mode == "exam": draw_mini(dt)
 	# 舵面與螺旋槳顯示真實狀態（含伺服機延遲、自穩修正），不是搖桿位置
@@ -527,7 +570,8 @@ func update_camera(dt: float) -> void:
 		run_cam((0 if game.mode == "exam" else 3) if int(cfg.pip) == 1 else 2, pip_cam, pip_st, dt, r.size.x / r.size.y)
 		pip_cam.cull_mask = L_WORLD | World.L_SPLAT_PIP | L_GUIDE | (0 if int(cfg.pip) == 2 else L_PLANE)
 		ui.pipL.text = "機尾視角 · 航線指示" if game.mode == "exam" and int(cfg.pip) == 1 else PIPS[int(cfg.pip)] + "視角"
-	world.splat_tick(cam.global_position, pip_active(), pip_cam.global_position)
+	var pr := pip_rect().size
+	world.splat_tick(cam, root.size.x / maxf(root.size.y, 1.0), pip_cam if pip_active() else null, pr.x / pr.y)
 	if game.mode == "exam": update_guides(dt)
 
 func pip_rect() -> Rect2:
@@ -855,7 +899,7 @@ func _layout() -> void:
 	if ui.mini.visible: tw = minf(tw, W - safe.x - safe.y - 190 - 30); ui.tutT.custom_minimum_size.x = tw - 28; ui.tutH.custom_minimum_size.x = tw - 28
 	ui.tut.position = Vector2(10 + safe.x if ui.mini.visible else (W - tw) / 2, 84 if desktop else 70); ui.tut.size = Vector2(tw, 0); ui.tut.custom_minimum_size.x = tw
 	K.place(ui.mini, Vector2(1, 0), Vector2(-10 - safe.y - 190, 58 if desktop else 70), Vector2(190, 104))
-	K.place(ui.fps, Vector2(0, 0), Vector2(14 + safe.x, 80 if desktop else 62), Vector2(80, 18))
+	K.place(ui.fps, Vector2(0, 0), Vector2(14 + safe.x, 80 if desktop else 62), Vector2(180, 18))
 	_layout_fly()
 	layout_pip()
 	_layout_screens()
@@ -1007,7 +1051,7 @@ func update_hud(dt: float) -> void:
 		ui.tAlt.text = str(roundi(max(0.0, fm.pos.y - Terrain.height(fm.pos.x, fm.pos.z) - fm.gear_h)))
 		ui.tThr.text = str(roundi(input.thr * 100))
 		ui.fps.visible = cfg.showFps
-		if cfg.showFps: ui.fps.text = "%d fps" % Engine.get_frames_per_second()
+		if cfg.showFps: ui.fps.text = "%d fps · %d%% · %d 萬" % [Engine.get_frames_per_second(), roundi(get_viewport().scaling_3d_scale * 100), roundi((world.splat.n if world.splat else 0) / 10000.0)]
 		ui.tDst.text = str(roundi(Vector2(fm.pos.x - World.PILOT.x, fm.pos.z - World.PILOT.z).length()))
 	var wt := 1.0 if fm.stalled and not fm.on_ground and not fm.crashed else 0.0
 	ui.warn.modulate.a = move_toward(ui.warn.modulate.a, wt, dt / 0.2)
@@ -1955,6 +1999,16 @@ func _settest(dir: String) -> void:
 		for i in 24: hangar.yaw = i * TAU / 24; hangar._aim(); clear = clear and world.vox.at(hangar.cam.position) == 0 and hangar.cam.position.y > Terrain.height(hangar.cam.position.x, hangar.cam.position.z) + 0.1
 	_ck("繞一圈鏡頭不會撞進東西", clear)
 	hangar.back(); _ck("關閉後恢復", not get_viewport().disable_3d and not hangar.is_open); start_free()
+	# 自動維持順暢：連續卡就降級，順了 20 秒調回，調回又卡就不再試
+	cfg.autoq = true; cfg.qual = 2; perf.q = -1; _apply_quality(); var r0 := get_viewport().scaling_3d_scale
+	for i in 6: perf_step(0.6)
+	var lv: int = perf.lv; _ck("卡頓會降級", lv == 3 and get_viewport().scaling_3d_scale < r0 and world.splat.px > 1.2)
+	for i in 20: perf_step(1.0)
+	_ck("順了會調回", perf.lv == lv - 1)
+	for i in 2: perf_step(0.6)
+	for i in 60: perf_step(1.0)
+	_ck("調回又卡就停在順的那級", perf.lv == lv)
+	cfg.autoq = false; _apply_quality(); _ck("關閉後回到原設定", is_equal_approx(get_viewport().scaling_3d_scale, r0)); cfg.autoq = true
 	var us := Time.get_ticks_usec()
 	for i in 2000: world.hit_plane(Vector3(i * 0.2, 5, 10), Quaternion.IDENTITY, fm.hard, 0.2)
 	print("    碰撞檢查 %.1f 微秒／次" % ((Time.get_ticks_usec() - us) / 2000.0))
@@ -2018,7 +2072,7 @@ func _autotest(dir: String) -> void:
 		for i in paints.size(): jobs.append(["trainer", "trainer_%d" % i, i])
 		for j in jobs:
 			cfg.paint = paints[j[2]].key; hangar.cur = ""; hangar.pick(j[0]); hangar.slide = 0.0
-			hangar._frame(spec_of(j[0]), 528.0 / 248.0, 0.08, 0.92, 0.12, 0.92); world.splat.jump(hangar.cam.global_position)
+			hangar._frame(spec_of(j[0]), 528.0 / 248.0, 0.08, 0.92, 0.12, 0.92); world.splat.jump(hangar._view())
 			for k in 3: await get_tree().process_frame
 			hangar.vp.get_texture().get_image().save_png("%s/%s.png" % [dir, j[1]]); print("thumb ", j[1])
 		get_tree().quit(); return

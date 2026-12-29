@@ -1,6 +1,6 @@
 # 3DGS（高斯潑濺）場景：手機也能跑的簡單做法
 # - 每個 splat 是一片永遠面向鏡頭的橢圓，資料放在貼圖裡，頂點著色器算大小與方向
-# - 由遠到近排序在背景執行緒做；用「到鏡頭的距離」排，所以原地轉頭（地面目視）不用重排
+# - 挑選與由遠到近排序在背景執行緒做：只畫視野內、投影夠大的（180 萬顆通常只需 10～40 萬顆，細節幾乎不變）
 # - 只讀深度不寫深度：飛機會擋住後面的場景，前面的樹也會擋住飛機
 class_name Splats
 extends MultiMeshInstance3D
@@ -15,6 +15,7 @@ uniform highp sampler2D t_cb : filter_nearest, repeat_disable;
 uniform sampler2D t_col : filter_nearest, repeat_disable;
 uniform highp sampler2D t_idx : filter_nearest, repeat_disable;
 uniform int count = 0;
+uniform float min_s = 0.0;                // 每公尺深度的最小投影尺寸：抽樣留下的小顆放大到這個大小，補回省掉的面積
 varying flat vec4 v_col;
 varying vec2 v_q;
 void vertex() {
@@ -42,6 +43,7 @@ void vertex() {
 			float raw = max(dot(j0, c0), 1e-12) * max(dot(j1, c1), 1e-12);
 			float aa = px * px * 0.3;
 			float A = dot(j0, c0) + aa; float D = dot(j1, c1) + aa; float B = dot(j0, c1);
+			float g = clamp(min_s * min_s / max((sqrt(raw) + aa) * p.a, 1e-14), 1.0, 16.0); A *= g; D *= g; B *= g;
 			float m = 0.5 * (A + D);
 			float r = sqrt(max(0.25 * (A - D) * (A - D) + B * B, 1e-14));
 			float l1 = m + r; float l2 = max(m - r, aa * 0.5);
@@ -70,16 +72,26 @@ void fragment() {
 
 static var _cache := {}       # 場地代號 → 貼圖與位置（大窗、小窗共用）
 
-var pos: PackedVector3Array
-var n := 0
+const CAP := 900000
+var pos: PackedVector4Array
+var total := 0                 # 場景總顆數
+var n := 0                     # 這次畫幾顆
+var cap := 500000
+var px := 1.2
+var _ord: PackedInt32Array
+var _sz: PackedByteArray
+var _cl: Array
+var _v := {}
+var _dirty := false
+var _on := 0
+var _oh := 0
+var _mins := 0.0
 var _mat: ShaderMaterial
 var _tex: ImageTexture
 var _task := -1
 static var _busy := false      # 一次只排一個：大小窗同時排會佔滿背景執行緒
 var _out: PackedByteArray
-var _at := Vector3(1e9, 0, 0)
 var _w := 1024
-var _h := 0
 var sort_ms := 0.0
 
 static func load_data(key: String) -> Dictionary:
@@ -94,17 +106,44 @@ static func load_data(key: String) -> Dictionary:
 	d.ca = ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBAH, f.get_buffer(px * 8)))
 	d.cb = ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBAH, f.get_buffer(px * 8)))
 	d.col = ImageTexture.create_from_image(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, f.get_buffer(px * 4)))
-	var fl := pb.to_float32_array(); var pv := PackedVector3Array(); pv.resize(c)
-	for i in c: pv[i] = Vector3(fl[i * 4], fl[i * 4 + 1], fl[i * 4 + 2])
-	d.pv = pv
+	d.pv = pb.to_vector4_array()
+	_cells(key, d)
 	_cache.clear(); _cache[key] = d          # 只留目前場地
 	return d
 
-func setup(key: String, frac: float, layer: int) -> bool:
+# 切成 20 公尺方格，格內由大到小排；挑選時每格只要取前面一段
+const CELL := 20.0
+const HALF := 30                             # 方格範圍 ±600 m
+static func _cell_part(q: int, d: Dictionary, parts: Array) -> void:
+	var c: int = d.n; var a := c * q / CH; var b := c * (q + 1) / CH; var pv: PackedVector4Array = d.pv; var sz: PackedByteArray = d.sz
+	var k := PackedInt64Array(); k.resize(b - a)
+	for i in range(a, b):
+		var p := pv[i]
+		k[i - a] = ((clampi(int(p.z / CELL + HALF), 0, 2 * HALF - 1) * 2 * HALF + clampi(int(p.x / CELL + HALF), 0, 2 * HALF - 1)) << 32) | ((255 - sz[i]) << 24) | i
+	parts[q] = k
+
+static func _cells(key: String, d: Dictionary) -> void:
+	d.sz = FileAccess.get_file_as_bytes("res://data/lod_%s.bin" % key).slice(4)          # 每顆的挑選等級：0.005 × 2^(等級/21) 公尺，已含隨機抽樣（tools/splat_lod.py）
+	var parts := []; parts.resize(CH)
+	WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(_cell_part.bind(d, parts), CH, -1, true))
+	var k := PackedInt64Array()
+	for p in parts: k.append_array(p)
+	k.sort()
+	var ord := PackedInt32Array(); ord.resize(d.n); var cl := []; var last := -1
+	for i in int(d.n):
+		var v := k[i]; ord[i] = v & 0xFFFFFF
+		var id := v >> 32
+		if id != last:
+			if last >= 0: cl[-1][1] = i
+			cl.append([i, d.n, Vector3((id % (2 * HALF) - HALF + 0.5) * CELL, 3.0, (id / (2 * HALF) - HALF + 0.5) * CELL)]); last = id
+	d.ord = ord; d.cl = cl
+
+# cap：最多畫幾顆；px：投影小於幾個像素的就不畫（1080 線為準）
+func setup(key: String, layer: int) -> bool:
 	var d := load_data(key)
 	if d.is_empty(): return false
-	n = int(d.n * frac); _w = d.w; _h = d.h
-	pos = d.pv
+	total = d.n; _w = d.w
+	pos = d.pv; _ord = d.ord; _sz = d.sz; _cl = d.cl
 	_mat = ShaderMaterial.new(); var sh := Shader.new(); sh.code = SHADER; _mat.shader = sh
 	_mat.render_priority = -10               # 先畫場景，再畫飛機的螺旋槳等半透明零件
 	for k in [["t_pos", d.pos], ["t_ca", d.ca], ["t_cb", d.cb], ["t_col", d.col]]: _mat.set_shader_parameter(k[0], k[1])
@@ -115,7 +154,7 @@ func setup(key: String, frac: float, layer: int) -> bool:
 	var arr := []; arr.resize(Mesh.ARRAY_MAX); arr[Mesh.ARRAY_VERTEX] = vs; arr[Mesh.ARRAY_INDEX] = ix
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.mesh = am
-	mm.instance_count = ceili(float(n) / BATCH)
+	mm.instance_count = ceili(float(CAP) / BATCH)
 	for i in mm.instance_count: mm.set_instance_transform(i, Transform3D.IDENTITY)
 	mm.custom_aabb = AABB(Vector3(-600, -60, -600), Vector3(1200, 200, 1200))
 	multimesh = mm; material_override = _mat; layers = layer
@@ -123,27 +162,60 @@ func setup(key: String, frac: float, layer: int) -> bool:
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	return true
 
-# 每格呼叫：鏡頭移動夠遠就在背景重排
-func tick(c: Vector3) -> void:
+func set_detail(max_n: int, min_px: float) -> void:
+	max_n = mini(max_n, CAP)
+	if max_n == cap and is_equal_approx(min_px, px): return
+	cap = max_n; px = min_px; _dirty = true
+
+# 視野：位置、方向、圓錐半角（多留邊，轉頭時才不會露空）、焦距（像素，1080 線為準）
+static func view_of(c: Camera3D, aspect: float) -> Dictionary:
+	var tv := tan(deg_to_rad(c.fov) / 2)
+	return {"c": c.global_position, "f": -c.global_basis.z, "h": minf(atan(tv * sqrt(1.0 + aspect * aspect)) + 0.26, PI), "F": 540.0 / tv}
+
+func _moved(v: Dictionary) -> bool:
+	if _dirty or _v.is_empty(): return true
+	var c: Vector3 = v.c
+	return c.distance_to(_v.c) > clampf(0.6 + (c.y - 2.0) * 0.08, 0.6, 3.0) or v.f.angle_to(_v.f) > 0.1 or v.F > _v.F * 1.25 or v.F < _v.F * 0.6
+
+# 每格呼叫：鏡頭移動或轉動夠多就在背景重新挑選、排序
+func tick(v: Dictionary) -> void:
 	if _mat == null: return
 	if _task >= 0:
 		if not WorkerThreadPool.is_task_completed(_task): return
 		WorkerThreadPool.wait_for_task_completion(_task); _task = -1; _busy = false
 		_apply(); return                     # 讓另一個窗有機會排
-	if _tex == null: _sort(c); _apply(); _at = c; return       # 第一次直接排好，避免閃一下
-	if c.distance_to(_at) > 0.6 and not _busy:
-		_at = c; _busy = true; _task = WorkerThreadPool.add_task(_sort.bind(c), false, "splat sort")
+	if _tex == null: _v = v; _dirty = false; _sort(v); _apply(); return       # 第一次直接排好，避免閃一下
+	if not _busy and _moved(v):
+		_v = v; _dirty = false; _busy = true; _task = WorkerThreadPool.add_task(_sort.bind(v), false, "splat sort")
 
 # 鏡頭跳到別的地方：馬上排好，不要閃一下亂的畫面
-func jump(c: Vector3) -> void:
-	if _mat == null or c.distance_to(_at) < 0.6: return
+func jump(v: Dictionary) -> void:
+	if _mat == null or not _moved(v): return
 	if _task >= 0: WorkerThreadPool.wait_for_task_completion(_task); _task = -1; _busy = false
-	_sort(c); _apply(); _at = c
+	_v = v; _dirty = false; _sort(v); _apply()
 
 func _apply() -> void:
-	var im := Image.create_from_data(_w, _h, false, Image.FORMAT_RF, _out)
-	if _tex == null: _tex = ImageTexture.create_from_image(im); _mat.set_shader_parameter("t_idx", _tex); _mat.set_shader_parameter("count", n)
+	var im := Image.create_from_data(_w, _oh, false, Image.FORMAT_RF, _out)
+	if _tex == null or _tex.get_height() != _oh: _tex = ImageTexture.create_from_image(im); _mat.set_shader_parameter("t_idx", _tex)
 	else: _tex.update(im)
+	n = _on; _mat.set_shader_parameter("count", n); _mat.set_shader_parameter("min_s", _mins); multimesh.visible_instance_count = ceili(float(n) / BATCH)
+
+# 挑選：每個方格依距離決定「多小的不畫」；視野外只留大顆的墊底。回傳 [起點, 顆數]
+func _pick(v: Dictionary, p: float) -> Array:
+	var out := []; var c: Vector3 = v.c; var f: Vector3 = v.f; var h: float = v.h; var tot := 0
+	for q in _cl:
+		var e: Vector3 = q[2] - c; var l := e.length()
+		var lim: float = p * maxf(l - 12.0, 3.0) / v.F
+		if l > 16.0 and f.angle_to(e) > h + asin(16.0 / l): lim = maxf(lim * 5.0, 0.5)
+		var k := ceili(21.0 * log(maxf(lim, 0.005) / 0.005) / log(2.0))          # 至少要這個等級
+		var a: int = q[0]; var b: int = q[1]
+		while a < b:
+			var m := (a + b) >> 1
+			if _sz[_ord[m]] >= k: a = m + 1
+			else: b = m
+		if a > q[0]: out.append(Vector2i(q[0], a - q[0])); tot += a - q[0]
+	_on = tot
+	return out
 
 # 子工作要用高優先：低優先名額很少（8 核只有 2 個），會被等待中的 _sort 自己佔滿而卡死
 # 分塊並行算距離與寫回順序；中間的排序用內建（C++）
@@ -151,29 +223,42 @@ const CH := 6
 var _keys: Array = []
 var _all: PackedInt64Array
 var _res: Array = []
+var _seg: Array = []
 func _key_part(q: int, c: Vector3) -> void:
-	var a := n * q / CH; var b := n * (q + 1) / CH; var p := pos
-	var k := PackedInt64Array(); k.resize(b - a)
-	for i in range(a, b): k[i - a] = (int(4.0e8 - c.distance_squared_to(p[i]) * 256.0) << 22) | i
+	var p := pos; var od := _ord; var c4 := Vector4(c.x, c.y, c.z, 0)
+	var k := PackedInt64Array(); var m := 0
+	for s in range(q, _seg.size(), CH): m += _seg[s].y
+	k.resize(m); m = 0
+	for s in range(q, _seg.size(), CH):
+		var g: Vector2i = _seg[s]
+		for j in range(g.x, g.x + g.y):
+			var i := od[j]; var e := p[i]; e.w = 0.0
+			k[m] = (int(4.0e8 - c4.distance_squared_to(e) * 256.0) << 22) | i; m += 1
 	_keys[q] = k
 
 func _out_part(q: int) -> void:
-	var a := n * q / CH; var b := n * (q + 1) / CH; var s := _all
+	var a := _on * q / CH; var b := _on * (q + 1) / CH; var s := _all
 	var o := PackedFloat32Array(); o.resize(b - a)
 	for i in range(a, b): o[i - a] = s[i] & 0x3FFFFF
 	_res[q] = o
 
-func _sort(c: Vector3) -> void:
-	var t0 := Time.get_ticks_usec()
+func _sort(v: Dictionary) -> void:
+	var t0 := Time.get_ticks_usec(); var mx := cap; var p := px
+	_seg = _pick(v, p)
+	for i in 6:
+		if _on <= mx: break
+		p *= maxf(sqrt(float(_on) / mx), 1.05); _seg = _pick(v, p)
+	while _on > mx: _on -= _seg.pop_back().y
+	_mins = p / v.F
 	_keys = []; _keys.resize(CH); _res = []; _res.resize(CH)
-	WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(_key_part.bind(c), CH, -1, true))
+	WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(_key_part.bind(v.c), CH, -1, true))
 	_all = PackedInt64Array()
 	for k in _keys: _all.append_array(k)
 	_keys = []; _all.sort()
 	WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(_out_part, CH, -1, true))
 	var o := PackedFloat32Array()
 	for k in _res: o.append_array(k)
-	_res = []; _all = PackedInt64Array(); o.resize(_w * _h)
+	_res = []; _all = PackedInt64Array(); _oh = ceili(float(mx) / _w); o.resize(_w * _oh)
 	_out = o.to_byte_array()
 	sort_ms = (Time.get_ticks_usec() - t0) / 1000.0
 

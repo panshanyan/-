@@ -260,14 +260,14 @@ func show_hangar(o: Dictionary) -> void:
 	app.world.sun_near(true)
 	mv.disable_3d = true                                   # 後面的飛行畫面先不畫
 	_fit_vp(); _aim()
-	if app.world.splat: app.world.splat.jump(cam.global_position)
+	if app.world.splat: app.world.splat.jump(_view())
 	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 
 func close(fn) -> void:
 	is_open = false; visible = false
 	app.world.sun_near(false)
 	app.get_viewport().disable_3d = false; app.world.marks.visible = marks_on
-	if app.world.splat: app.world.splat.jump(app.cam.global_position)
+	if app.world.splat: app.world.splat.jump(Splats.view_of(app.cam, size.x / maxf(size.y, 1.0)))
 	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	if model: model.queue_free(); model = null
 	cur = ""
@@ -299,7 +299,11 @@ func _process(dt: float) -> void:
 	var sw: float = s.swing.max if s.get("swing") else 0.0
 	model.update({"ail": sin(t * 1.1) * 0.6, "ele": sin(t * 0.8) * 0.5, "rud": sin(t * 0.6) * 0.6, "sweep": (0.5 - 0.5 * cos(t * 0.5)) * sw}, 1.2, dt)   # 舵面緩慢動作、槳慢轉
 	_aim()
-	if app.world.splat: app.world.splat.tick(cam.global_position)
+	if app.world.splat: app.world.splat.tick(_view())
+
+func _view() -> Dictionary:
+	var v := Splats.view_of(cam, size.x / maxf(size.y, 1.0)); v.h += 0.2          # 畫面中心有偏移，多留一點
+	return v
 
 func _aim() -> void: _frame(app.spec_of(cur), size.x / maxf(size.y, 1.0), 0.27, 0.77, 0.10, 0.76)
 

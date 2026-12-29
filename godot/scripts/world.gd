@@ -65,7 +65,7 @@ func build(site_key: String, hi: bool) -> void:
 	sun.shadow_enabled = hi; sun.shadow_blur = 1.0; sun_near(false)
 	sun.directional_shadow_blend_splits = true
 	add_child(sun)
-	_build_splat(hi)
+	_build_splat()
 	_build_marks()
 
 # 選飛機頁只照顧眼前一架：單段陰影、短距離，機身上才不會有雜點
@@ -75,12 +75,12 @@ func sun_near(on: bool) -> void:
 	sun.shadow_bias = 0.05 if on else 0.015; sun.shadow_normal_bias = 1.5 if on else 0.8
 
 # 3DGS 場地：真實掃描的場景＋外圍用公式地形補滿
-func _build_splat(hi: bool) -> void:
+func _build_splat() -> void:
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR; env.tonemap_exposure = 1.0      # 照片顏色照原樣顯示
 	splat = Splats.new(); add_child(splat)
-	if not splat.setup(site, 1.0 if hi else 0.45, L_SPLAT): splat.queue_free(); splat = null
+	if not splat.setup(site, L_SPLAT): splat.queue_free(); splat = null
 	splat_pip = Splats.new(); add_child(splat_pip)
-	if not splat_pip.setup(site, 0.4 if hi else 0.25, L_SPLAT_PIP): splat_pip.queue_free(); splat_pip = null
+	if not splat_pip.setup(site, L_SPLAT_PIP): splat_pip.queue_free(); splat_pip = null
 	_splat_ground(); _ortho()
 	_horizon()
 
@@ -156,9 +156,9 @@ func _ortho() -> void:
 			m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC; m.texture_repeat = false
 			var mi := MeshInstance3D.new(); mi.mesh = am; mi.material_override = m; mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(mi)
 
-func splat_tick(c: Vector3, pip: bool, pc: Vector3) -> void:
-	if splat: splat.tick(c)
-	if splat_pip and pip: splat_pip.tick(pc)
+func splat_tick(c: Camera3D, aspect: float, pc: Camera3D, pip_aspect: float) -> void:
+	if splat: splat.tick(Splats.view_of(c, aspect))
+	if splat_pip and pc: splat_pip.tick(Splats.view_of(pc, pip_aspect))
 
 # 教學與考照的場地標線（掃描的跑道上沒有）：中線、兩端起飛線（距中線 30 m）、4 m 寬主輪範圍線、8 字交叉點角錐、風向袋
 var marks: Node3D

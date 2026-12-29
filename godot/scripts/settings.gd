@@ -7,7 +7,7 @@ extends ColorRect
 
 const TABS := [["fly", "飛行"], ["ctl", "操控"], ["as", "輔助"], ["env", "風"], ["gfx", "畫面聲音"], ["pad", "遙控器"], ["key", "鍵盤"]]
 # 「還原本頁」會改回預設值的項目
-const KEYS := {"ctl": ["ctrl", "mode", "rate", "expo", "stickSz", "stickA"], "as": ["assist", "assistLvl", "as"], "env": ["wind", "gust", "wdir"], "gfx": ["qual", "fps", "showFps", "vol"], "pad": ["pad", "map"]}
+const KEYS := {"ctl": ["ctrl", "mode", "rate", "expo", "stickSz", "stickA"], "as": ["assist", "assistLvl", "as"], "env": ["wind", "gust", "wdir"], "gfx": ["qual", "autoq", "fps", "showFps", "vol"], "pad": ["pad", "map"]}
 const FEEL := [["柔和", 60, 45], ["標準", 80, 30], ["靈敏", 110, 15]]
 const WIND := [["無風", 0, 0], ["微風", 2, 30], ["有風", 5, 40], ["強風", 8, 60]]
 const AXN := ["X", "Y", "Z", "RX", "RY", "RZ", "軸7", "軸8", "軸9", "軸10", "軸11", "軸12"]
@@ -276,7 +276,8 @@ func _tab_gfx() -> void:
 	var g := _group()
 	_seg(g, "畫質", [[0, "省電", "關閉陰影、降低解析度，最順也最省電。"], [2, "平衡", "保留陰影，解析度略降。覺得卡或手機發燙時先試這個。"], [1, "高", "完整解析度、陰影與模型細節。"]], c.qual, func(x): c.qual = x; app._apply_quality())
 	_seg(g, "幀率上限", [[0, "跟隨螢幕"], [60, "60"], [30, "30", "最省電，但快速滾轉會比較不連貫。"]], c.fps, func(x): c.fps = x; app._apply_quality())
-	_switch(g, "顯示幀率", "飛行時在左上角顯示每秒畫面數，方便比較不同畫質順不順", c.showFps, func(): c.showFps = not c.showFps)
+	_switch(g, "自動維持順暢", "卡頓時自動降低解析度與場景密度，順了再調回來", c.autoq, func(): c.autoq = not c.autoq; app._apply_quality())
+	_switch(g, "顯示幀率", "左上角顯示每秒畫面數、3D 解析度、實景顆數", c.showFps, func(): c.showFps = not c.showFps)
 	g = _group()
 	_slider(g, "引擎聲音", 0, 100, 10, c.vol, func(x): return "%d%%" % x, func(x): c.vol = x)
 
