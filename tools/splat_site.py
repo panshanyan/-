@@ -12,8 +12,12 @@ def build(ply, cfgp, out):
     d = read_ply(ply); P = np.stack([d['x'], d['y'], d['z']], 1).astype(float) @ M[:3, :3].T + M[:3, 3]
     op = 1 / (1 + np.exp(-d['opacity'].astype(float))); sc = np.exp(np.stack([d['scale_%d' % i] for i in range(3)], 1).astype(float)) * s
     col = np.clip(.5 + .28209479 * np.stack([d['f_dc_%d' % i] for i in range(3)], 1), 0, 1); big = sc.max(1)
+    # 低空補拍過的範圍（相機 50 公尺內）：資料可靠，不套用遠處雜點規則
+    from scipy.spatial import cKDTree
+    zk = cKDTree(np.load(os.path.join(os.path.dirname(os.path.abspath(cfgp)), C['near']))) if C.get('near') else None
+    near = lambda x, z: zk.query(np.c_[np.ravel(x), np.ravel(z)], distance_upper_bound=C.get('near_r', 50.))[0].reshape(np.shape(x)) < 1e9 if zk is not None else np.zeros(np.shape(x), bool)
     # ---- 地面 ----
-    cell = 4.0; n = 151; h = (n - 1) / 2
+    cell = 4.0; n = int(C.get('n', 151)); ed = (n - 1) * cell / 2; h = (n - 1) / 2
     k = (op > .25) & (big < 3); G = P[k]; gc = col[k]
     if C.get('extra'):
         z = np.load(C['extra']); G = np.r_[G, z['P']]; gc = np.r_[gc, z['c']]
@@ -30,22 +34,26 @@ def build(ply, cfgp, out):
     H = H.reshape(n, n); K = K.reshape(n, n, 3); pav = pav.reshape(n, n); ok = ~np.isnan(H)
     F = lambda A, v: A[tuple(nd.distance_transform_edt(~v, return_distances=False, return_indices=True))]
     dist = nd.distance_transform_edt(~nd.binary_opening(ok, np.ones((2, 2)))) * cell; u = np.clip((dist - 10) / 35, 0, 1); u = u * u * (3 - 2 * u)      # 離有拍到的地方越遠，越接近一般草地
-    H = F(H, ok); H = nd.median_filter(H, 5); ko = ~np.isnan(K[:, :, 0]); K = np.stack([F(K[:, :, q], ko) for q in range(3)], 2)
+    uh = u; H = F(H, ok); H = nd.median_filter(H, 5); ko = ~np.isnan(K[:, :, 0])
+    if C.get('topview'): z = np.load(os.path.join(os.path.dirname(os.path.abspath(cfgp)), C['topview'])); K = np.where(z['ok'][..., None], z['K'], np.nan); ko = z['ok']; dist = nd.distance_transform_edt(~nd.binary_opening(ko, np.ones((3, 3)))) * cell; u = np.clip((dist - 6) / 40, 0, 1); u = u * u * (3 - 2 * u)      # 地面顏色：完整場景的正射圖
+    K = np.stack([F(K[:, :, q], ko) for q in range(3)], 2)
     gr = nd.minimum_filter(H, 5); H = np.minimum(H, gr + 2.2)                 # 樹冠不算地面
-    H = np.clip(H, C.get('hmin', -7), C.get('hmax', 5)) * (1 - u); H = nd.gaussian_filter(H, .8)
-    ax = (np.arange(n) - h) * cell; X, Z = np.meshgrid(ax, ax); R = np.hypot(X, Z * .8)
+    ax = (np.arange(n) - h) * cell; X, Z = np.meshgrid(ax, ax); NR = near(X, Z)
+    H = np.clip(H, C.get('hmin', -7), np.where(NR, C.get('hmax_near', 9), C.get('hmax', 5))) * (1 - uh); H = nd.gaussian_filter(H, .8); R = np.hypot(X, Z * .8)
     pave = nd.binary_dilation(pav, iterations=1)
     for x0, x1, z0, z1 in C.get('flat', []): pave |= (X >= x0) & (X <= x1) & (Z >= z0) & (Z <= z1)
     w = nd.gaussian_filter(pave.astype(float), .5); H = np.where(pave, 0, H * (1 - np.clip(w, 0, 1)))
-    t = np.clip((np.maximum(np.abs(X), np.abs(Z)) - 175) / 110, 0, 1); t = t * t * (3 - 2 * t); H = H * (1 - t)
-    far = np.array([.30, .37, .2]); u = np.maximum(u, ((X < -140) | (np.abs(Z) > 215)) * np.clip((K.mean(2) - .38) / .1, 0, 1)); K = K * (1 - u[..., None]) + far * u[..., None]; K = nd.gaussian_filter(K, (1, 1, 0)); K = K * (1 - t[..., None]) + far * t[..., None]
+    H = np.where(NR & (X < C.get('sink_x', -155)), nd.minimum_filter(H, 3), H)
+    H = H - C.get('sink', .5) * nd.gaussian_filter((NR & (X < C.get('sink_x', -155))).astype(float), 1)          # 補拍區：墊底的地面放低，不要蓋住草
+    t = np.clip((np.maximum(np.abs(X), np.abs(Z)) - C.get('fade0', 175)) / C.get('fade', 110), 0, 1); t = t * t * (3 - 2 * t); H = H * (1 - t)
+    far = np.array([.30, .37, .2]); u = np.maximum(u, (((X < -140) | (np.abs(Z) > 215)) & ~NR) * np.clip((K.mean(2) - .38) / .1, 0, 1)); K = K * (1 - u[..., None]) + far * u[..., None]; K = nd.gaussian_filter(K, (1, 1, 0)); K = K * (1 - t[..., None]) + far * t[..., None]
     open('%s/hf_%s.bin' % (out, key), 'wb').write(b'RCHF' + struct.pack('<If', n, cell) + H.astype('<f4').tobytes() + (np.clip(K, 0, 1) * 255).astype('u1').tobytes())
     # ---- 碰撞 ----
     from scipy.interpolate import RegularGridInterpolator as RG
     hf = RG((ax, ax), H, bounds_error=False, fill_value=0.)
-    vc = 1.5; k = (op > .2) & (big < 1.4); V = P[k]; ag = V[:, 1] - hf(np.c_[V[:, 2], V[:, 0]])
-    q = (ag > .9) & (ag < 28) & (np.abs(V[:, 0]) < 255) & (np.abs(V[:, 2]) < 255); vo = op[k][q]; vcx = col[k][q]; V = V[q]
-    O = np.array([-255., -9., -255.]); N = np.array([340, 26, 340]); I = ((V - O) / vc).astype(int); g = ((I >= 0) & (I < N)).all(1); I, vo, vcx = I[g], vo[g], vcx[g]
+    vc = 1.5; vr = C.get('vox_r', 255.); k = (op > .2) & (big < 1.4); V = P[k]; ag = V[:, 1] - hf(np.c_[V[:, 2], V[:, 0]])
+    q = (ag > .9) & (ag < 28) & (np.abs(V[:, 0]) < vr) & (np.abs(V[:, 2]) < vr); vo = op[k][q]; vcx = col[k][q]; V = V[q]
+    O = np.array([-vr, -9., -vr]); N = np.array([int(2 * vr / vc), 26, int(2 * vr / vc)]); I = ((V - O) / vc).astype(int); g = ((I >= 0) & (I < N)).all(1); I, vo, vcx = I[g], vo[g], vcx[g]
     f = (I[:, 1] * N[2] + I[:, 2]) * N[0] + I[:, 0]; T = N.prod(); W = np.bincount(f, vo, T); cnt = np.bincount(f, minlength=T)
     gn = np.bincount(f, vo * (vcx[:, 1] - np.maximum(vcx[:, 0], vcx[:, 2])), T) / np.maximum(W, 1e-6); br = np.bincount(f, vo * vcx.mean(1), T) / np.maximum(W, 1e-6)
     occ = ((W > 1.0) & (cnt >= 3)).reshape(N[1], N[2], N[0])
@@ -58,7 +66,7 @@ def build(ply, cfgp, out):
     def onpave(q):
         a = np.round(q[:, 0] / cell + h).astype(int).clip(0, n - 1); b = np.round(q[:, 2] / cell + h).astype(int).clip(0, n - 1); return pave[b, a]
     def float_(q, sc, c):                                 # 遠處離地、顏色像天空或灰霧的漂浮雜點
-        ag = q[:, 1] - hf(np.c_[q[:, 2], q[:, 0]]); r = np.hypot(q[:, 0], q[:, 2]); return (r > 170) & (ag > .8) & (c[:, 2] >= c[:, 1] - .015) | (r > 240) & (ag > 4) | ((q[:, 0] < -130) | (r > 260)) & (c.min(1) > .5)
+        ag = q[:, 1] - hf(np.c_[q[:, 2], q[:, 0]]); r = np.hypot(q[:, 0], q[:, 2]); f_ = (r > 170) & (ag > .8) & (c[:, 2] >= c[:, 1] - .015) | (r > 240) & (ag > 4) | ((q[:, 0] < -130) | (r > 260)) & (c.min(1) > .5); nr = near(q[:, 0], q[:, 2]); return f_ & ~nr | nr & (ag > 18) | nr & (ag > 7) & (c[:, 2] > c[:, 1] + .02)
     drop = lambda q, sc, c: float_(q, sc, c)
     if C.get('ortho'):                                    # 有地面照片的地方，貼地的 splat 不要（照片比較清楚）
         O = np.load(os.path.join(os.path.dirname(os.path.abspath(cfgp)), C['ortho'])); Kp = O['keep']; ox, oz, og = float(O['x0']), float(O['z0']), float(O['g'])

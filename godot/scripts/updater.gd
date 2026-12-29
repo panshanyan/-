@@ -46,10 +46,10 @@ func check() -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://update"))
 	var tmp := "user://update/dl.pck"
 	state = "downloading"; size = int(p.get("s", 0))
-	http.download_file = tmp
-	if http.request(BASE + m.tag + "/" + p.pck) != OK: state = "idle"; return
+	http.download_file = tmp; http.timeout = 0          # 場景檔很大，下載不限時間（檢查版本時才限 30 秒）
+	if http.request(BASE + m.tag + "/" + p.pck) != OK: state = "idle"; http.timeout = 30; return
 	r = await http.request_completed
-	http.download_file = ""
+	http.download_file = ""; http.timeout = 30
 	if r[0] != HTTPRequest.RESULT_SUCCESS or r[1] != 200 or _sha256(tmp) != p.get("h", ""):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp)); state = "idle"; return
 	var dst := "user://update/p%d.pck" % latest

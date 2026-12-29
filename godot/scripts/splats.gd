@@ -116,7 +116,7 @@ func setup(key: String, frac: float, layer: int) -> bool:
 	var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.mesh = am
 	mm.instance_count = ceili(float(n) / BATCH)
 	for i in mm.instance_count: mm.set_instance_transform(i, Transform3D.IDENTITY)
-	mm.custom_aabb = AABB(Vector3(-400, -60, -400), Vector3(800, 200, 800))
+	mm.custom_aabb = AABB(Vector3(-600, -60, -600), Vector3(1200, 200, 1200))
 	multimesh = mm; material_override = _mat; layers = layer
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF

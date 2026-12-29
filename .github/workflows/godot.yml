@@ -9,7 +9,7 @@ permissions:
 env:
   GODOT: 4.5.1
   JSBSIM: f6565f4262ea81e3eead0c8327aeb1332bd82ba5
-  SHELL_V: 2          # Godot 外殼版本：換 Godot 版本、改了 boot.gd 或 native/（JSBSim 擴充）才加 1（使用者需重新安裝）
+  SHELL_V: 3          # Godot 外殼版本：換 Godot 版本、改了 boot.gd 或 native/（JSBSim 擴充）才加 1（使用者需重新安裝）
 jobs:
   build:
     runs-on: ubuntu-latest

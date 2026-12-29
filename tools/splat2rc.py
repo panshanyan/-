@@ -35,7 +35,11 @@ def main(ply, align, key, out, pave=None, ground=None, drop=None):
     area = np.sort(sc, 1)[:, 1] * np.sort(sc, 1)[:, 2]
     imp = op * np.sqrt(area) / np.maximum(r, 40) ** 0.5
     o = np.flatnonzero(keep); o = o[np.argsort(-imp[o])][:a.get('max', 400000)]
+    if a.get('refit'): o = np.load(a['refit'])['o']
     print('splat', len(d), '->', len(o))
+    if a.get('dump'): np.savez(a['dump'], o=o, op=op, sc=sc / s, drop=np.flatnonzero(x_ & (op > .04)) if drop is not None else np.zeros(0, int))
+    if a.get('refit'):                                    # splat_refit.py 校正過的顏色與不透明度（配合線性光混色與刪減後的數量）
+        z = np.load(a['refit']); op = op.copy(); op[o] = z['op']; col[o] = z['col']
     A = np.einsum('ij,njk->nik', R, Q[o]) * sc[o][:, None, :]
     C = np.clip(A @ A.transpose(0, 2, 1) * 100, -60000, 60000)
     if pave is not None:                                  # 鋪面：高度對齊、壓成薄片，貼地看才不會糊成一團

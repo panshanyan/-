@@ -25,6 +25,18 @@ const L_SPLAT_PIP := 16
 
 static func is_splat(k: String) -> bool: return FileAccess.file_exists("res://data/splat_%s.bin" % k)
 
+# 3DGS 場地：360 度實拍天空（欄 0 = -Z，往 +X 增加；仰角 90 到 -1 度）
+const SKY_PANO := """
+shader_type sky;
+uniform sampler2D pano : source_color, filter_linear_mipmap, repeat_enable;
+void sky() {
+	float az = atan(EYEDIR.x, -EYEDIR.z) / TAU;
+	float el = degrees(asin(clamp(EYEDIR.y, -1.0, 1.0)));
+	vec2 uv = vec2(az, clamp((90.0 - el) / 91.0, 0.0005, 0.9985));
+	COLOR = textureLod(pano, uv, 0.0).rgb;
+}
+"""
+
 const SKY_SHADER := """
 shader_type sky;
 uniform vec3 top : source_color = vec3(0.184, 0.435, 0.784);
@@ -53,6 +65,7 @@ func build(site_key: String, hi: bool) -> void:
 	start_z = info.get("start_z", 50.0); obst = info.get("obst", [])
 	# 天空、環境光、霧（和網頁版顏色一致）
 	var sm := ShaderMaterial.new(); var sh := Shader.new(); sh.code = SKY_SHADER; sm.shader = sh
+	if site == "zhutian3d" and ResourceLoader.exists("res://data/ortho/sky.jpg"): sh.code = SKY_PANO; sm.set_shader_parameter("pano", load("res://data/ortho/sky.jpg"))
 	sm.set_shader_parameter("sun_dir", SUN_DIR.normalized())
 	sm.set_shader_parameter("gam", _ev("GAM", 2.2)); sm.set_shader_parameter("gain", _ev("GAIN", 1.0))
 	var sky := Sky.new(); sky.sky_material = sm; sky.radiance_size = Sky.RADIANCE_SIZE_128
@@ -122,6 +135,7 @@ func _build_clouds(info: Dictionary, hi: bool) -> void:
 	if splat: cmat.render_priority = -20          # 雲在 3DGS 後面
 	var cq := QuadMesh.new(); cq.size = Vector2(1, 1)
 	var n_cl: int = info.clouds.size() if hi else 22
+	if site == "zhutian3d" and ResourceLoader.exists("res://data/ortho/sky.jpg"): n_cl = 0          # 實拍天空已經有雲
 	for i in n_cl:
 		var c: Array = info.clouds[i]
 		var mi := MeshInstance3D.new(); mi.mesh = cq; mi.material_override = cmat
