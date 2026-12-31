@@ -5,9 +5,9 @@
 class_name SettingsPage
 extends ColorRect
 
-const TABS := [["fly", "飛行"], ["ctl", "操控"], ["as", "輔助"], ["env", "風"], ["gfx", "畫面聲音"], ["pad", "遙控器"], ["key", "鍵盤"]]
+const TABS := [["fly", "飛行"], ["ctl", "操控"], ["as", "輔助"], ["env", "天氣"], ["gfx", "畫面聲音"], ["pad", "遙控器"], ["key", "鍵盤"]]
 # 「還原本頁」會改回預設值的項目
-const KEYS := {"ctl": ["ctrl", "mode", "rate", "expo", "stickSz", "stickA"], "as": ["assist", "assistLvl", "as"], "env": ["wind", "gust", "wdir"], "gfx": ["qual", "autoq", "fps", "showFps", "vol"], "pad": ["pad", "map"]}
+const KEYS := {"ctl": ["ctrl", "mode", "rate", "expo", "stickSz", "stickA", "padScreen"], "as": ["assist", "assistLvl", "as"], "env": ["wx", "wxh", "wxk", "wind", "gust", "wdir"], "gfx": ["qual", "autoq", "fps", "showFps", "vol"], "pad": ["pad", "map"]}
 const FEEL := [["柔和", 60, 45], ["標準", 80, 30], ["靈敏", 110, 15]]
 const WIND := [["無風", 0, 0], ["微風", 2, 30], ["有風", 5, 40], ["強風", 8, 60]]
 const AXN := ["X", "Y", "Z", "RX", "RY", "RZ", "軸7", "軸8", "軸9", "軸10", "軸11", "軸12"]
@@ -151,7 +151,7 @@ func _switch(g: Node, title: String, desc: String, on: bool, cb: Callable, dim :
 	if desc != "": K.wrap(K.lbl(t, desc, 12, false, Color(1, 1, 1, 0.62)), cw - 24 - (72 if ph else 60))
 	var sw := Control.new(); sw.custom_minimum_size = Vector2(56, 32) if ph else Vector2(46, 26); sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER; sw.mouse_filter = Control.MOUSE_FILTER_IGNORE; row.add_child(sw)
 	sw.draw.connect(func():
-		sw.draw_style_box(K.sbox(K.ORANGE if on else Color(1, 1, 1, 0.2), sw.size.y / 2), Rect2(Vector2.ZERO, sw.size))
+		var sb := K.sbox(K.ORANGE if on else Color(1, 1, 1, 0.2)); sb.set_corner_radius_all(int(sw.size.y / 2)); sw.draw_style_box(sb, Rect2(Vector2.ZERO, sw.size))
 		sw.draw_circle(Vector2(sw.size.x - sw.size.y / 2 if on else sw.size.y / 2, sw.size.y / 2), sw.size.y / 2 - 3, Color.WHITE, true, -1.0, true))
 	if dim: row.modulate.a = 0.4
 	K.tap(row, func():
@@ -222,6 +222,8 @@ func _tab_ctl() -> void:
 	if not ph: _add_curve(row)
 	_note(g, ("" if ph else "右邊的曲線是打舵量對應的實際舵量。") + "Expo 越高，搖桿中間越柔和，打到底的舵量不變。")
 	g = _group("畫面上的搖桿")
+	if not ph: _switch(g, "顯示搖桿", "用滑鼠拖；平常用鍵盤或遙控器就不需要", c.padScreen, func(): c.padScreen = not c.padScreen; app.apply_ctrl_mode())
+	if not ph and not c.padScreen: return
 	_slider(g, "大小", 70, 130, 5, c.stickSz, func(x): return "%d%%" % x, func(x): c.stickSz = x; app._layout_fly())
 	_slider(g, "不透明度", 20, 100, 10, c.stickA, func(x): return "%d%%" % x, func(x): c.stickA = x; app._layout_fly())
 
@@ -260,7 +262,15 @@ func _tab_as() -> void:
 # ---------- 風 ----------
 func _tab_env() -> void:
 	var c: Dictionary = app.cfg
-	var g := _group(); var cur := ""
+	var w: Weather = app.weather; var set_wx := func(k: String): return func(x): c[k] = x; w.refresh(); app.apply_wind()
+	var g := _group("時間與天氣")
+	var note := "%s，%s，%s。考照與教學固定用一般白天，條件才公平。" % [w.clock_text(), w.name_text(), w.wind_text()]
+	_seg(g, "場景", [["live", "跟著竹田現在", note], ["manual", "自己選"]], c.wx, set_wx.call("wx"))
+	if c.wx == "manual":
+		_seg(g, "時段", Weather.HOURS.map(func(h): return [h[1], h[0]]), c.wxh, set_wx.call("wxh"))
+		_seg(g, "天氣", Weather.KINDS.keys().map(func(k): return [k, Weather.KINDS[k][0]]), c.wxk, set_wx.call("wxk"))
+	else: _note(g, Weather.CREDIT + "（每 15 分鐘更新）")
+	g = _group("風" if w.live_wind() == null else "風（現在用竹田的真實風，下面是離線或自己選天氣時用的）"); var cur := ""
 	for f in WIND: if int(c.wind) == f[1] and (int(c.gust) == f[2] or f[1] == 0): cur = f[0]
 	_seg(g, "快速選擇", WIND.map(func(f): return [f[0], f[0]]), cur, func(x):
 		for f in WIND: if f[0] == x: c.wind = f[1]; c.gust = f[2]

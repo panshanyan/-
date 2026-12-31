@@ -3,11 +3,14 @@ class_name K
 
 static var font_b: Font
 static var font_r: Font
+static var font_n: Font               # 數字（Barlow Semi Condensed）
 static var phone := false            # 手機版：最小字級、按鈕高度與滑桿都放大
 static var taps: Array = []          # 可點的元件（觸控自己判斷，見 main.gd 的 _input）
 static var scrolls: Array = []       # 可拖曳捲動的容器
 
-const ORANGE := Color("ff7a1a")
+const ORANGE := Color("f2762a")            # 竹田跑道的橘線
+const INK := Color(0.063, 0.082, 0.106)
+const GLASS := Color(0.047, 0.063, 0.086, 0.62)
 const WHITE := Color(1, 1, 1)
 const DIM := Color(1, 1, 1, 0.7)
 
@@ -42,6 +45,7 @@ static var _shader: Shader
 static func init_fonts() -> void:
 	font_b = load("res://fonts/ui.otf")
 	font_r = load("res://fonts/ui_r.otf")
+	font_n = load("res://fonts/num.ttf"); font_n.fallbacks = [font_b]
 	var fb := [load("res://fonts/emoji.ttf"), load("res://fonts/sym.ttf")]
 	for f in [font_b, font_r]: f.fallbacks = fb
 	_shader = Shader.new(); _shader.code = RECT_SHADER
@@ -66,7 +70,7 @@ static func theme() -> Theme:
 
 # ---------- 基本元件 ----------
 static func sbox(bg: Color, r := 10.0, border := Color(0, 0, 0, 0), bw := 0, pad := Vector4(0, 0, 0, 0)) -> StyleBoxFlat:
-	var s := StyleBoxFlat.new(); s.bg_color = bg; s.set_corner_radius_all(int(r)); s.anti_aliasing = true
+	var s := StyleBoxFlat.new(); s.bg_color = bg; s.set_corner_radius_all(mini(int(r), 2)); s.anti_aliasing = true
 	if bw > 0: s.border_color = border; s.set_border_width_all(bw)
 	s.content_margin_top = pad.x; s.content_margin_right = pad.y; s.content_margin_bottom = pad.z; s.content_margin_left = pad.w
 	return s
@@ -78,6 +82,9 @@ static func lbl(parent: Node, text: String, size := 14, bold := false, col := WH
 	l.add_theme_color_override("font_color", col); l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	if parent: parent.add_child(l)
 	return l
+
+static func num(parent: Node, text: String, size := 20, col := WHITE) -> Label:
+	var l := lbl(parent, text, size, true, col); l.add_theme_font_override("font", font_n); return l
 
 static func wrap(l: Label, w := 0.0) -> Label:
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -162,15 +169,14 @@ static func btn(parent: Node, text: String, cb: Callable, size := 14, h := 40.0)
 static func set_btn_on(b: Button, on: bool) -> void:
 	var pad := 10.0
 	if b.has_theme_stylebox_override("normal"): pad = b.get_theme_stylebox("normal").content_margin_left
-	var s := sbox(Color(1, 0.43, 0.12, 0.75) if on else Color(0.04, 0.063, 0.094, 0.6), 10, Color(1, 1, 1, 0.18), 1, Vector4(0, pad, 0, pad))
+	var s := sbox(ORANGE if on else GLASS, 0, Color(0, 0, 0, 0), 0, Vector4(0, pad, 0, pad))
 	for n in ["normal", "hover", "pressed", "hover_pressed"]: b.add_theme_stylebox_override(n, s)
 
 # 主要動作按鈕（.go：橘紅漸層）
 static func go_btn(parent: Node, text: String, cb: Callable, h := 52.0, size := 19) -> Array:
-	var bg := grad(ORANGE, Color("ff4d3a"), 90.0, 14.0)
-	var cd := card(parent, bg)
+	var cd := card(parent, sbox(WHITE, 0))
 	cd[0].custom_minimum_size = Vector2(0, h)
-	var l := lbl(cd[1], text, size, true); l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	var l := lbl(cd[1], text, size, true, INK); l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	l.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	tap(cd[0], cb)
 	return [cd[0], l]

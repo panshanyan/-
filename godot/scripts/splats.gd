@@ -16,6 +16,12 @@ uniform sampler2D t_col : filter_nearest, repeat_disable;
 uniform highp sampler2D t_idx : filter_nearest, repeat_disable;
 uniform int count = 0;
 uniform float min_s = 0.0;                // 每公尺深度的最小投影尺寸：抽樣留下的小顆放大到這個大小，補回省掉的面積
+// 時間與天氣（weather.gd 設定；每顆算一次就好）
+uniform vec3 tint = vec3(1.0);
+uniform float wet = 0.0;
+uniform vec3 refl = vec3(0.6);
+uniform vec3 fogc = vec3(0.6);
+uniform float fog = 0.0;
 varying flat vec4 v_col;
 varying vec2 v_q;
 void vertex() {
@@ -55,6 +61,13 @@ void vertex() {
 				VERTEX = v + vec3(off * d, 0.0);
 				vec4 col = texelFetch(t_col, t, 0);
 				v_col = vec4(mix(col.rgb / 12.92, pow((col.rgb + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), col.rgb)), p.a);
+				if (wet > 0.0) {
+					float mx = max(v_col.r, max(v_col.g, v_col.b)); float mn = min(v_col.r, min(v_col.g, v_col.b));
+					float hard = smoothstep(0.45, 0.15, (mx - mn) / max(mx, 0.01)) * smoothstep(0.06, 0.2, mx) * smoothstep(0.45, 0.15, p.y);
+					float gz = clamp((CAMERA_POSITION_WORLD.y - p.y) / d, 0.0, 1.0);
+					v_col.rgb = mix(v_col.rgb * mix(1.0, 0.62, wet * hard) * tint, refl, wet * hard * (0.08 + 0.92 * pow(1.0 - gz, 4.0)) * 0.55);
+				} else { v_col.rgb *= tint; }
+				v_col.rgb = mix(v_col.rgb, fogc, fog * (1.0 - exp(-d / 160.0)));
 				v_col.a *= smoothstep(0.35, 1.2, d);
 				v_q = c * 2.7;
 			}
