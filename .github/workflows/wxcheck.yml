@@ -1,0 +1,19 @@
+name: wx-check
+on: { push: { branches: [wx-check] } }
+permissions: { contents: write }
+jobs:
+  shot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb mesa-vulkan-drivers libxcursor1 libxinerama1 libxi6 libxrandr2 >/dev/null
+          curl -sSL -o g.zip https://github.com/godotengine/godot/releases/download/4.5.1-stable/Godot_v4.5.1-stable_linux.x86_64.zip && unzip -q g.zip
+          G=$PWD/Godot_v4.5.1-stable_linux.x86_64; cd godot; timeout 600 $G --headless --path . --import >/dev/null 2>&1 || true
+          WX_LIVE=1 timeout 100 $G --headless --path . -s tests/weather.gd 2>&1 | grep -E "LIVE|RESULT" || true
+          mkdir -p /tmp/s; RCGD_PHONE=1 RCGD_LOOK=dusk,noon,rain,night RCGD_SHOT=/tmp/s timeout 1200 xvfb-run -a -s "-screen 0 1600x900x24" $G --path . --audio-driver Dummy --rendering-method mobile --rendering-driver vulkan --resolution 1170x540 --fixed-fps 8 > /tmp/s/log.txt 2>&1 || true
+          grep -vE "gdext|GDExt|librcjsb" /tmp/s/log.txt | head -60; ls -la /tmp/s
+      - run: |
+          cd /tmp/s; git init -q; git checkout -qb wx-shots; git add -A; git -c user.name=ci -c user.email=ci@x commit -qm shots
+          git push -qf https://x-access-token:${{ github.token }}@github.com/${{ github.repository }} wx-shots
