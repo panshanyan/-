@@ -80,12 +80,12 @@ void fragment() {
 """
 # 地平線照片：天空部分留給上面的天空，只保留樹林、鐵塔的暗部
 const HZ := """
-shader_type spatial; render_mode unshaded, blend_mul, cull_disabled, fog_disabled, depth_draw_never;
-uniform sampler2D tex : source_color, filter_linear_mipmap_anisotropic, repeat_disable; uniform float fog = 0.0;
+// 不用 blend_mul：手機的 Mobile 算圖器輸出會先除以 2，乘上去天空會變暗一半
+shader_type spatial; render_mode unshaded, blend_mix, cull_disabled, fog_disabled, depth_draw_never;
+uniform sampler2D tex : source_color, filter_linear_mipmap_anisotropic, repeat_disable; uniform float fog = 0.0; uniform vec3 tint = vec3(1.0);
 void fragment() {
 	vec4 c = texture(tex, UV); float l = dot(c.rgb, vec3(0.3, 0.59, 0.11));
-	vec3 k = mix(c.rgb * 1.15, vec3(1.0), smoothstep(0.26, 0.55, l));
-	ALBEDO = mix(vec3(1.0), k, c.a * (1.0 - fog));
+	ALBEDO = c.rgb * tint; ALPHA = c.a * (1.0 - smoothstep(0.26, 0.55, l)) * (1.0 - fog);
 }
 """
 const GROUND := """
@@ -289,7 +289,7 @@ func _apply() -> void:
 	var fc := Vector3(ec.call(hor.x), ec.call(hor.y), ec.call(hor.z))
 	for m in mats: var q := tint.lerp(fc, fa * 0.5); m[0].albedo_color = Color(m[1].r * _s(q.x), m[1].g * _s(q.y), m[1].b * _s(q.z), m[1].a)
 	for h in hzc: h[0].material_override = null if now.base else h[1]          # 教學、考照用實景天空，遠景照片也照原樣貼
-	for m in hzs: m.set_shader_parameter("fog", minf(fa * 0.75, 0.9))
+	for m in hzs: m.set_shader_parameter("fog", minf(fa * 0.75, 0.9)); m.set_shader_parameter("tint", tint)
 	var L: Array = grounds.duplicate()
 	for q in [world.splat, world.splat_pip]: if q: L.append(q._mat)
 	for m in L:
