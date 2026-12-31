@@ -29,17 +29,17 @@ const YEL := Color("f5c518")
 const FLEET_Q := 1560.0 / 11.0            # 機隊圖：每公尺幾個像素（圖 1560×1080，中心是原點）
 const SHADOW := """
 shader_type spatial;
-render_mode blend_mul, ambient_light_disabled, specular_disabled, fog_disabled, depth_draw_never;
+render_mode blend_mix, ambient_light_disabled, specular_disabled, fog_disabled, depth_draw_never;
 uniform vec2 half_size = vec2(0.6, 0.5);
 uniform float sunk = 1.0;
 varying vec2 p;
 void vertex() { p = VERTEX.xz; }
-void fragment() { ALBEDO = vec3(1.0); }
+void fragment() { ALBEDO = vec3(0.0); ALPHA = 1.0; }
 void light() {
 	float r = length(p);
 	float contact = 0.45 * smoothstep(1.0, 0.0, length(p / half_size));
 	float sun = 0.6 * sunk * (1.0 - ATTENUATION) * smoothstep(4.0, 2.5, r);
-	DIFFUSE_LIGHT = vec3((1.0 - contact) * (1.0 - sun));
+	DIFFUSE_LIGHT = vec3(0.0); ALPHA = 1.0 - (1.0 - contact) * (1.0 - sun);
 }
 """
 var base := Vector3.ZERO                 # 飛機停放點：拍攝點正下方的地面
